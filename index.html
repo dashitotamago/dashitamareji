@@ -404,8 +404,26 @@ function render() {
   else if (v === "products") html = viewProducts();
   else if (v === "settings") html = viewSettings();
   else if (v === "close" && window.viewClose) html = window.viewClose();
+  // 提供前ボード: 再描画しても横スクロール位置を保つ。操作していない時は、最も右(いちばん古い注文)が見えるようにする
+  const bcOld = root.querySelector(".board-cards");
+  const keepLeft = bcOld ? bcOld.scrollLeft : 0;
   root.innerHTML = html;
+  const bc = root.querySelector(".board-cards");
+  if (bc) { boardScroll(bc, keepLeft); }
 }
+let lastAct = Date.now(), progScroll = false;
+["pointerdown", "touchstart", "wheel", "keydown"].forEach((ev) => document.addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true, capture: true }));
+document.addEventListener("scroll", () => { if (!progScroll) lastAct = Date.now(); }, { passive: true, capture: true });
+function boardScroll(bc, keepLeft) {
+  progScroll = true;
+  if (Date.now() - lastAct > 6000) bc.scrollLeft = bc.scrollWidth; else bc.scrollLeft = keepLeft;
+  setTimeout(() => { progScroll = false; }, 50);
+}
+setInterval(() => {
+  if (state.view !== "board") return;
+  const bc = document.querySelector(".board-cards");
+  if (bc && bc.scrollWidth > bc.clientWidth + 2 && Date.now() - lastAct > 6000 && bc.scrollLeft < bc.scrollWidth - bc.clientWidth - 2) boardScroll(bc, 0);
+}, 2000);
 
 function go(view) { state.view = view; render(); }
 
