@@ -189,11 +189,13 @@ const Store = (function () {
       set(coll, id, obj) { fs.collection(coll).doc(id).set(obj).catch((e) => console.error("set", e)); },
       patch(coll, id, p) { fs.collection(coll).doc(id).set(p, { merge: true }).catch((e) => console.error("patch", e)); },
       async getDoc(coll, id) { try { const d = await fs.collection(coll).doc(id).get(); return d.exists ? { ...d.data(), id: d.id } : null; } catch (e) { return null; } },
+      async listRange(coll, field, from, to) { try { const s = await fs.collection(coll).where(field, ">=", from).where(field, "<=", to).get(); return s.docs.map((d) => ({ ...d.data(), id: d.id })); } catch (e) { return []; } },
+      async fetchOrders(from, to) { return this.listRange("orders", "bd", from, to); },
     };
   }
   if (GAS_OK) {
     const API = window.REG_API_URL;
-    const PFX = { orders: "regOrder:", products: "regProduct:", closings: "regClosing:" };
+    const PFX = { orders: "regOrder:", products: "regProduct:", closings: "regClosing:", daily: "regDaily:" };
     const cache = {};
     const load = (c) => { if (!cache[c]) { try { cache[c] = JSON.parse(localStorage.getItem("regdb_" + c) || "{}"); } catch (e) { cache[c] = {}; } } return cache[c]; };
     const save = (c) => { try { localStorage.setItem("regdb_" + c, JSON.stringify(cache[c])); } catch (e) {} };
@@ -283,6 +285,29 @@ const Store = (function () {
           return null;
         } catch (e) { const d = load(coll)[id]; return d ? { ...d, id } : null; }
       },
+      async listRange(coll, field, from, to) {
+        const loc = load(coll); const out = {};
+        try {
+          const res = await fetch(API + "?action=getMany&keys=%5B%5D&prefixes=" + encodeURIComponent(JSON.stringify([PFX[coll]])));
+          const j = await res.json();
+          ((j && j.lists && j.lists[PFX[coll]]) || []).forEach((it) => { try { const d = JSON.parse(it.value); out[String(it.key).split(":").pop()] = d; } catch (e) {} });
+        } catch (e) {}
+        Object.keys(loc).forEach((id) => { if (isPending(coll, id) || !out[id]) out[id] = loc[id]; });
+        return Object.keys(out).map((id) => ({ ...out[id], id })).filter((d) => d[field] >= from && d[field] <= to);
+      },
+      async fetchOrders(from, to) {
+        const ms = []; let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+        const ey = Number(to.slice(0, 4)), em = Number(to.slice(5, 7));
+        while (y < ey || (y === ey && m <= em)) { ms.push(PFX.orders + y + "-" + String(m).padStart(2, "0")); m++; if (m > 12) { m = 1; y++; } }
+        const out = {};
+        try {
+          const res = await fetch(API + "?action=getMany&keys=%5B%5D&prefixes=" + encodeURIComponent(JSON.stringify(ms)));
+          const j = await res.json();
+          ms.forEach((pf) => ((j && j.lists && j.lists[pf]) || []).forEach((it) => { try { out[String(it.key).split(":").pop()] = JSON.parse(it.value); } catch (e) {} }));
+        } catch (e) {}
+        const loc = load("orders"); Object.keys(loc).forEach((id) => { if (isPending("orders", id) || !out[id]) out[id] = loc[id]; });
+        return Object.keys(out).map((id) => ({ ...out[id], id })).filter((o) => o.bd >= from && o.bd <= to);
+      },
     };
   }
   // 試験モード: localStorage + BroadcastChannel (同じブラウザの別タブで複数台のように動く)
@@ -304,11 +329,13 @@ const Store = (function () {
     set(coll, id, obj) { const o = rd(coll); o[id] = { ...obj, _pending: offline() }; wr(coll, o); fire(); bc && bc.postMessage(1); },
     patch(coll, id, p) { const o = rd(coll); o[id] = { ...(o[id] || {}), ...p, _pending: offline() }; wr(coll, o); fire(); bc && bc.postMessage(1); },
     async getDoc(coll, id) { const o = rd(coll); return o[id] ? { ...o[id], id } : null; },
+    async listRange(coll, field, from, to) { const o = rd(coll); return Object.keys(o).map((id) => ({ ...o[id], id })).filter((d) => d[field] >= from && d[field] <= to); },
+    async fetchOrders(from, to) { return this.listRange("orders", "bd", from, to); },
   };
   window.__mock = {
     setOffline(v) {
       localStorage.setItem("mock_offline", v ? "1" : "0");
-      if (!v) { ["orders", "products", "closings", "meta"].forEach((c) => { const o = rd(c); Object.keys(o).forEach((k) => { delete o[k]._pending; }); wr(c, o); }); }
+      if (!v) { ["orders", "products", "closings", "daily", "meta"].forEach((c) => { const o = rd(c); Object.keys(o).forEach((k) => { delete o[k]._pending; }); wr(c, o); }); }
       fire(); bc && bc.postMessage(1); render();
     },
   };
@@ -404,6 +431,7 @@ function render() {
   else if (v === "products") html = viewProducts();
   else if (v === "settings") html = viewSettings();
   else if (v === "close" && window.viewClose) html = window.viewClose();
+  else if (v === "analysis" && window.viewAnalysis) html = window.viewAnalysis();
   // 提供前ボード: 再描画しても横スクロール位置を保つ。操作していない時は、最も右(いちばん古い注文)が見えるようにする
   const bcOld = root.querySelector(".board-cards");
   const keepLeft = bcOld ? bcOld.scrollLeft : 0;
@@ -447,6 +475,7 @@ function viewBoard() {
       ${syncChips()}
       <div class="nav">
         <button onclick="go('history')"><span class="ic">🧾</span>会計履歴</button>
+        <button onclick="go('analysis')"><span class="ic">📊</span>分析</button>
         <button onclick="go('soldout')"><span class="ic">🚫</span>売切</button>
         <button onclick="go('products')"><span class="ic">🏷</span>商品</button>
         <button onclick="go('close')"><span class="ic">📋</span>レジ締め</button>
@@ -766,5 +795,6 @@ function closeModal() { $("modal").innerHTML = ""; }
 </script>
 <script src="budget-core.js" onerror="void 0"></script>
 <script src="close.js" onerror="void 0"></script>
+<script src="analysis.js" onerror="void 0"></script>
 </body>
 </html>
