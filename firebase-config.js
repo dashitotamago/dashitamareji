@@ -1,10 +1,11 @@
 // Firebaseを使う場合は、Firebaseコンソールの「プロジェクトの設定」にある firebaseConfig の中身をここに貼ります。
 // 空(このまま)の場合は、config.js のGAS(スプレッドシート)に保存します。
 window.FIREBASE_CONFIG = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID",
+   apiKey: "AIzaSyDwLCMcnPxTPSF1SIVY_QId3YoUjcIwxbM",
+  authDomain: "dashitamareji.firebaseapp.com",
+  projectId: "dashitamareji",
+  storageBucket: "dashitamareji.firebasestorage.app",
+  messagingSenderId: "632746620125",
+  appId: "1:632746620125:web:c10bcfa40b205096421734",
+  measurementId: "G-DLVQL923NZ"
 };
