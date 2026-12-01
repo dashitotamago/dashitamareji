@@ -25,6 +25,7 @@
   const $c = (id) => document.getElementById(id);
   function dinfo(d) { const x = new Date(d + "T00:00:00"); return { m: x.getMonth() + 1, d: x.getDate(), w: WD[x.getDay()], dow: x.getDay() }; }
   function shiftDate(d, k) { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() + k); return ymd(x); }
+  function soldText() { return C.date === state.today ? soldNames() : (C.f.soldout || ""); }
   function soldNames() { return state.products.filter((p) => !p.archived && p.soldOutDate === state.today).map((p) => p.name).join("\n"); }
 
   // ---------- スタイル(以前の売上報告アプリの配色) ----------
@@ -91,12 +92,11 @@
           const ex = r.existingClose && Array.isArray(r.existingClose.staffHours) && r.existingClose.staffHours.length ? r.existingClose.staffHours : null;
           C.f.staffHours = ex ? ex.map((x) => ({ name: x.name, hours: x.hours })) : RegBudget.plannedBreakdown().map((x) => ({ name: x.name, hours: x.hours }));
         }
-        if (C.f.over20Manual == null && r.existingClose && r.existingClose.overCount != null) C.f.over20Manual = String(r.existingClose.overCount);
         if (C.f.callOut == null && r.existingClose && r.existingClose.callOutCount != null) C.f.callOut = String(r.existingClose.callOutCount);
       }
     } catch (e) { C.bud = { ok: false }; }
     if (!Array.isArray(C.f.staffHours)) C.f.staffHours = [];
-    if (C.f.soldout == null) C.f.soldout = soldNames();
+    if (C.f.soldout == null) C.f.soldout = (d === state.today ? "" : soldNames());
     C.loaded = true;
     render();
   }
@@ -119,7 +119,7 @@
       if (o.servedAt) { const m = (o.servedAt - o.paidAt) / 60000; servSum += m; servCnt++; if (m >= 20) over20++; }
     });
     const autoRows = Object.keys(prod).sort((a, b) => prod[b] - prod[a]).map((k) => ({ name: k, qty: prod[k] }));
-    const rows = f.prodEdited && Array.isArray(f.prod) ? f.prod : autoRows;
+    const rows = autoRows;
     let sand = 0, drink = 0;
     rows.forEach((r) => { const k = kindOf(r.name), q = n0(r.qty); if (k === "sand") sand += q; else if (k === "drink") drink += q; });
     // 紙幣・硬貨 → 本日銀行入金 / 本日レジ残り金
@@ -130,9 +130,9 @@
       if (c - keep) { bankD[d] = c - keep; bank += (c - keep) * d; }
     });
     const cashAuto = by.cash || 0;
-    const cash = f.cashOv !== undefined && f.cashOv !== "" ? n0(f.cashOv) : cashAuto;
+    const cash = cashAuto;
     const profitAuto = Math.round(profit);
-    const profitFinal = f.profitOv !== undefined && f.profitOv !== "" ? n0(f.profitOv) : profitAuto;
+    const profitFinal = profitAuto;
     const barEntered = f.bar !== undefined && f.bar !== "";
     const barUsed = barEntered && C.prev.bar != null ? Math.max(0, C.prev.bar - n0(f.bar)) : 0; // 棒銀の使用本数(前日より減った本数)
     const barAdd = barUsed * 5000;
@@ -177,8 +177,8 @@
       if (b.list.length) { L.push("【出勤者】"); b.list.forEach((x) => L.push(`${x.name}：${r2(x.hours)}時間`)); }
       L.push(`人件費率：${b.rate.toFixed(1)}%`);
     }
-    L.push(`事前断り無し20分オーバー　${f.over20Manual != null && f.over20Manual !== "" ? f.over20Manual : r.over20}件`, `累計呼び込み回数(77db以上)　${f.callOut || 0}回`, "欠品商品");
-    if (f.soldout && f.soldout.trim()) L.push(f.soldout.trim());
+    L.push(`20分オーバー　${r.over20}件`, `累計呼び込み回数(77db以上)　${f.callOut || 0}回`, "欠品商品");
+    if (soldText().trim()) L.push(soldText().trim());
     if (f.note && f.note.trim()) L.push("", f.note.trim());
     return L.join("\n");
   }
@@ -244,8 +244,7 @@
       <div class="row sep"><b>ドリンク比率</b><b class="big">${r.sand ? (r.drink / r.sand * 100).toFixed(1) + "%" : "—"}</b></div>`;
   }
   function sProdRows(r) {
-    return r.rows.map((x, i) => `<div class="prow"><input class="in l" style="flex:1" value="${esc(x.name)}" oninput="clProd(${i},'name',this.value)" /><input class="in" style="width:90px" type="number" inputmode="numeric" value="${x.qty}" oninput="clProd(${i},'qty',this.value)" /><span style="color:#777">個</span><button class="x" onclick="clProdDel(${i})">✕</button></div>`).join("")
-      + `<button class="btn3" onclick="clProdAdd()">＋ 商品を追加</button>` + (C.f.prodEdited ? `<div class="sub" style="margin-top:8px"><a href="#" onclick="clProdReset();return false">レジの会計から自動集計し直す</a></div>` : "");
+    return r.rows.length ? r.rows.map((x) => `<div class="row dash"><span class="lab" style="flex:1">${esc(x.name)}</span><b style="font-size:18px">${x.qty}個</b></div>`).join("") : `<div class="sub">まだ会計がありません。</div>`;
   }
   function sSales(r) {
     return `<div class="row"><span class="lab">現金売上</span><b style="font-size:20px">${yen(r.cash)}</b></div>
@@ -299,7 +298,7 @@
   function refresh() {
     const r = calc();
     const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
-    set("s-sales", sSales(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r)); set("s-exch", sExch(r)); set("s-miss", sMiss(r)); set("s-text", sText(r));
+    set("s-sales", sSales(r)); set("s-prodrows", sProdRows(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r)); set("s-exch", sExch(r)); set("s-miss", sMiss(r)); set("s-text", sText(r));
     const sb = $c("s-save"); if (sb) sb.disabled = missing(r).length > 0;
     const a = $c("tb"), b = $c("tr"); if (a) a.textContent = yen(r.bank); if (b) b.textContent = yen(r.rest);
     const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存";
@@ -337,8 +336,8 @@
     lsSet("reg_lastRest", String(r.rest));
     if (r.bud && C.bud.ok) {
       const b = r.bud, u = b.u, ex = C.bud.existing || {};
-      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(C.f.over20Manual != null && C.f.over20Manual !== "" ? C.f.over20Manual : r.over20), callOutCount: String(C.f.callOut || "0"),
-        missingItems: C.f.soldout || "", staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
+      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(r.over20), callOutCount: String(C.f.callOut || "0"),
+        missingItems: soldText(), staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
       if (b.excl > 0 && b.budget > 0) {
         rep.final = { sales: Math.round(b.excl), budget: b.budget, hours: r2(b.hours), labor: Math.round(b.labor), plannedHours: u.planned, budgetPlanned: b.budget, budgetActual: Math.round(u.hours * u.budgetUnit),
           budgetUnit: Math.round(u.budgetUnit), salesUnit: Math.round(u.salesUnit), achievedByAmount: b.excl >= b.budget, achieved: u.ok };
@@ -381,12 +380,11 @@
       <div class="sub" style="margin:-4px 0 10px">日付のバッジをタップすると、別の日の締めを開けます。${state.today !== C.date ? "（過去の日を表示中）" : ""}</div>
       <div class="card"><h2>担当者</h2><input class="in l" placeholder="氏名を入力" value="${esc(f.staff || "")}" oninput="clSet('staff',this.value)" /></div>
       <div class="card"><h2>売上 <span>レジの会計から自動集計</span></h2><div id="s-sales">${sSales(r)}</div>
-        <div class="sub" style="margin-top:10px">レジを使えなかった日などは、ここで手入力して直せます（空欄＝自動の値）。</div>
-        <div class="prow"><span class="lab" style="width:36%">現金売上(修正)</span><input class="in" type="number" inputmode="numeric" placeholder="自動 ${r.cashAuto}" value="${f.cashOv === undefined ? "" : f.cashOv}" oninput="clSet('cashOv',this.value)" /></div>
-        <div class="prow"><span class="lab" style="width:36%">粗利総額(修正)</span><input class="in" type="number" inputmode="numeric" placeholder="自動 ${r.profitAuto}" value="${f.profitOv === undefined ? "" : f.profitOv}" oninput="clSet('profitOv',this.value)" /></div></div>
+</div>
       <div class="card"><h2>スプレッドシート貼り付け用 <span>日付範囲を選んでコピー(過去30日以内)</span></h2><button class="btn4" onclick="clSheet()">開く</button></div>
-      <div class="card"><h2>レジ残り金</h2><div class="row"><span class="lab">昨日レジ残り金</span><span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
-        <div class="sub">前回保存時のレジ残り金が自動で入っています。違う場合は修正してください。</div></div>
+      <div class="card"><h2>レジ残り金</h2><div class="row"><span class="lab">昨日レジ残り金</span>${C.prev.found ? `<b class="big" style="font-size:22px">${yen(C.prev.rest)}</b></div>
+        <div class="sub">前回保存した報告（${esc(C.prev.date || "")}）のレジ残り金が自動で入っています。</div>` : `<span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
+        <div class="sub">前回の保存データが見つかりません。今回だけ手入力してください。</div>`}</div>
       <div class="card"><h2>本日の紙幣・硬貨枚数</h2>${DENOMS.map(cntRow).join("")}
         <div class="row dash"><span class="lab">本日銀行入金</span><b class="big" id="tb">${yen(r.bank)}</b></div><div class="row dash"><span class="lab">本日レジ残り金合計</span><b class="big" id="tr">${yen(r.rest)}</b></div>
         <div class="sub">5千円札5枚・千円札25枚・500円玉20枚・100円玉・50円玉はレジ金として残り、それ以外は銀行入金（売上封筒金）に入ります。</div></div>
@@ -394,19 +392,18 @@
       <div class="card"><h2>両替指示 <span>棒銀の残り本数を入力（必須）</span></h2><div class="row"><span class="lab">100円棒銀 残り本数</span><span style="width:50%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.bar === undefined ? "" : f.bar}" oninput="clSet('bar',this.value)" /></span></div><div id="s-exch">${sExch(r)}</div></div>
       <div class="card"><h2>レジ金差異</h2><div id="s-diff">${sDiff(r)}</div></div>
       <div class="card" id="s-cum">${sCum(r)}</div>
-      <div class="card"><h2>商品点数 <span>レジの会計から自動集計（直せます）</span></h2><div id="s-prodrows">${sProdRows(r)}</div></div>
+      <div class="card"><h2>商品点数 <span>レジの会計から自動集計</span></h2><div id="s-prodrows">${sProdRows(r)}</div></div>
       <div class="card"><h2>ドリンク比率 <span>サンドメニューに対するドリンクの割合</span></h2><div id="s-ratio">${sRatio(r)}</div></div>
       <div class="card"><h2>人件費・予算 <span>定時報告と同じ計算</span></h2>
         <div class="sub">労働時間は手入力です。人件費＝平均時給×労働時間の合計で概算します。</div>
-        <div class="row"><span class="lab">人件費計算用 平均時給（円）</span><span style="width:40%"><input class="in" type="number" inputmode="numeric" value="${C.bud && C.bud.ok ? RegBudget.state.avgWage : ""}" oninput="clWage(this.value)" onchange="clWageSave()" /></span></div>
+        <div class="row"><span class="lab">人件費計算用 平均時給（定時報告アプリの設定を自動で使用）</span><b style="font-size:18px">${C.bud && C.bud.ok ? n2(RegBudget.state.avgWage) + "円" : "—"}</b></div>
         <div class="sub" style="margin-bottom:4px">出勤者と労働時間（確定シフトから自動入力済み。実際に合わせて直してください）</div>
         <div id="s-staff">${sStaff()}</div><div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
       <div class="card"><h2>報告項目</h2>
-        <div class="row"><span class="lab">事前断り無し20分オーバー（件）<br><span class="sub">提供時間から自動: ${r.over20}件</span></span><span style="width:35%"><input class="in" type="number" inputmode="numeric" value="${f.over20Manual != null ? f.over20Manual : r.over20}" oninput="clSet('over20Manual',this.value)" /></span></div>
+        <div class="row"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
         <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)</span><span style="width:35%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.callOut || ""}" oninput="clSet('callOut',this.value)" /></span></div>
-        <div class="sub" style="margin-top:8px">欠品商品（売切に設定中: ${esc(soldNames() || "なし")}）／特記事項</div>
-        <textarea class="in l" style="height:80px;margin-top:6px" oninput="clSet('soldout',this.value)">${esc(f.soldout || "")}</textarea>
-        <textarea class="in l" style="height:60px;margin-top:8px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
+        <div class="row dash"><span class="lab">欠品商品<br><span class="sub">売切設定から自動</span></span><b style="font-size:16px;text-align:right;white-space:pre-wrap">${esc(soldText() || "なし")}</b></div>
+        <div class="sub" style="margin-top:8px">特記事項</div><textarea class="in l" style="height:60px;margin-top:4px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
       <div id="s-miss">${sMiss(r)}</div>
       <button class="btn1" id="s-save" style="font-size:18px;padding:18px" ${missing(r).length ? "disabled" : ""} onclick="clSave()">${C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存"}</button>
       <div class="card" style="margin-top:14px"><h2>LINE報告用テキスト <span>長押しで選択してコピーできます</span></h2><div id="s-text" style="white-space:pre-wrap;font-size:14px;line-height:1.7;user-select:text;-webkit-user-select:text">${sText(r)}</div></div>
