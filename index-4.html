@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="レジ" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<meta name="theme-color" content="#1ea4e0" />
+<title>レジ</title>
+<style>
+:root {
+  --blue: #1ea4e0; --blue-d: #1587bd; --blue-bg: #e6f5fc;
+  --bg: #efefef; --card: #fff; --line: #dcdcdc; --text: #333; --muted: #8a8a8a;
+  --red: #e5483c; --green: #2e9e5b; --orange: #f08c1a;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; overscroll-behavior: none; }
+body { -webkit-user-select: none; user-select: none; }
+button { font-family: inherit; cursor: pointer; }
+#app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+.topbar { height: 54px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 10px; gap: 8px; flex-shrink: 0; }
+.topbar .title { flex: 1; text-align: center; font-weight: 700; font-size: 17px; }
+.topbar.blue { background: var(--blue); color: #fff; border-bottom: none; }
+.pill { border: none; background: #f3f3f3; color: var(--blue-d); border-radius: 20px; padding: 9px 16px; font-size: 15px; font-weight: 600; }
+.pill.on { background: var(--blue); color: #fff; }
+.pill.warn { background: #fdecea; color: var(--red); }
+.nav { display: flex; gap: 6px; }
+.nav button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 12px; font-size: 14px; font-weight: 600; color: var(--text); }
+.nav button .ic { display: block; font-size: 18px; line-height: 1.1; }
+.chip { font-size: 12px; font-weight: 700; padding: 4px 9px; border-radius: 12px; background: #eee; color: #666; white-space: nowrap; }
+.chip.off { background: #fdecea; color: var(--red); }
+.chip.pend { background: #fff3e0; color: #b36200; }
+.chip.ok { background: #e6f6ec; color: var(--green); }
+.chip.test { background: #fff3e0; color: #b36200; }
+
+/* ---- 提供前ボード ---- */
+.board { flex: 1; display: flex; min-height: 0; }
+.board-cards { flex: 1; display: flex; gap: 10px; padding: 12px; overflow-x: auto; overflow-y: hidden; align-items: stretch; }
+.board-empty { margin: auto; color: var(--muted); font-size: 18px; }
+.ocard { flex: 0 0 168px; background: #fff; border-radius: 10px; border: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+.ocard .oh { padding: 10px 12px; background: var(--blue-bg); border-bottom: 1px solid var(--line); }
+.ocard .oh .no { font-weight: 800; font-size: 17px; }
+.ocard .oh .meta { font-size: 13px; color: #555; margin-top: 2px; display: flex; justify-content: space-between; }
+.ocard.late .oh { background: #fdecea; }
+.ocard .items { flex: 1; overflow-y: auto; padding: 8px 12px; }
+.ocard .it { display: flex; justify-content: space-between; gap: 6px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 16px; font-weight: 600; }
+.ocard .it .q { color: var(--blue-d); font-weight: 800; }
+.ocard .served { margin: 8px; border: none; border-radius: 10px; background: var(--blue); color: #fff; font-size: 16px; font-weight: 800; padding: 12px 0; }
+.ocard .served:active { background: var(--blue-d); }
+.pending-dot { font-size: 11px; color: #b36200; font-weight: 700; }
+.board-side { flex: 0 0 96px; padding: 12px 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.big-btn { border: none; border-radius: 12px; background: var(--blue); color: #fff; font-weight: 800; font-size: 20px; flex: 1; box-shadow: 0 2px 0 var(--blue-d); }
+.big-btn:active { background: var(--blue-d); }
+.side-btn { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 4px; font-size: 12px; font-weight: 700; color: var(--text); }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #333; color: #fff; padding: 12px 18px; border-radius: 10px; font-weight: 700; font-size: 15px; z-index: 50; display: flex; gap: 14px; align-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.3); max-width: 92%; }
+.toast button { background: none; border: 1px solid #fff; color: #fff; border-radius: 6px; padding: 5px 10px; font-weight: 700; }
+.toast.bad { background: var(--red); }
+
+/* ---- 客数 ---- */
+.center-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; }
+.panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+.quick { display: flex; gap: 10px; margin-bottom: 14px; }
+.quick button { flex: 1; font-size: 24px; font-weight: 800; padding: 22px 0; border: none; border-radius: 10px; background: var(--blue-bg); color: var(--blue-d); }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.keypad button { font-size: 24px; font-weight: 700; padding: 16px 0; border: 1px solid var(--line); background: #fafafa; border-radius: 10px; }
+.keypad button:active { background: var(--blue-bg); }
+.keypad .go { background: var(--blue); color: #fff; border-color: var(--blue); }
+.disp { font-size: 34px; font-weight: 800; text-align: right; padding: 8px 6px 12px; border-bottom: 2px solid var(--blue); margin-bottom: 12px; min-height: 60px; }
+
+/* ---- 商品選択 ---- */
+.split { flex: 1; display: flex; min-height: 0; }
+.left { flex: 0 0 36%; max-width: 420px; background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.left .lh { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.left .lh b { font-size: 14px; }
+.gbtn { border: 1px solid var(--line); background: #fafafa; border-radius: 16px; padding: 6px 12px; font-weight: 700; font-size: 14px; }
+.gbtn.on { background: var(--blue); color: #fff; border-color: var(--blue); }
+.lines { flex: 1; overflow-y: auto; }
+.line { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #eee; }
+.line .nm { flex: 1; font-size: 16px; font-weight: 600; }
+.line .pr { font-size: 14px; color: var(--muted); min-width: 64px; text-align: right; }
+.qb { width: 36px; height: 36px; border-radius: 18px; border: 1px solid var(--line); background: #fff; font-size: 20px; font-weight: 700; }
+.qn { min-width: 26px; text-align: center; font-weight: 800; font-size: 17px; }
+.lfoot { border-top: 1px solid var(--line); padding: 10px 12px; }
+.lfoot .tot { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.lfoot .tot .amt { font-size: 28px; font-weight: 800; }
+.row-btns { display: flex; gap: 8px; }
+.btn { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 14px 12px; font-size: 16px; font-weight: 700; }
+.btn.pri { background: var(--blue); color: #fff; border-color: var(--blue); flex: 1; }
+.btn.pri:disabled { background: #cfcfcf; border-color: #cfcfcf; }
+.btn.danger { color: var(--red); border-color: var(--red); background: #fff; }
+.right { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.crumb { padding: 10px 14px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); background: #fff; min-height: 50px; }
+.crumb button { border: none; background: none; color: var(--blue-d); font-weight: 700; font-size: 16px; }
+.tiles { flex: 1; overflow-y: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; align-content: start; }
+.tile { position: relative; min-height: 84px; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px; font-size: 16px; font-weight: 700; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; border-bottom: 4px solid #cfd6da; }
+.tile .pp { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 3px; }
+.tile.cat { background: #eceff1; }
+.tile:active { background: var(--blue-bg); }
+.tile.sold { background: #f3f3f3; color: #b5b5b5; border-bottom-color: #ddd; }
+.tile.sold::after { content: "売切"; position: absolute; top: 6px; right: 6px; font-size: 11px; background: var(--red); color: #fff; padding: 2px 6px; border-radius: 8px; }
+.tile .cnt { position: absolute; top: -8px; left: -8px; background: var(--blue); color: #fff; min-width: 26px; height: 26px; border-radius: 13px; font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 6px; }
+
+/* ---- 会計 ---- */
+.pay-wrap { flex: 1; display: flex; gap: 14px; padding: 14px; min-height: 0; overflow: auto; }
+.pay-left { flex: 0 0 300px; }
+.pay-right { flex: 1; min-width: 0; }
+.sumline { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 16px; }
+.sumline.total { font-size: 28px; font-weight: 800; border-bottom: none; padding-top: 14px; }
+.methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.methods button { padding: 22px 6px; font-size: 20px; font-weight: 800; border: 2px solid var(--line); background: #fff; border-radius: 12px; }
+.methods button.on { border-color: var(--blue); background: var(--blue-bg); color: var(--blue-d); }
+.calc-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.calc-top > div { flex: 1; background: #f7f7f7; border-radius: 10px; padding: 10px 12px; }
+.calc-top .lab { font-size: 13px; color: var(--muted); }
+.calc-top .val { font-size: 30px; font-weight: 800; text-align: right; }
+.calc-top .val.chg { color: var(--green); }
+.calc-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+.calc-quick button { padding: 12px 0; border: 1px solid var(--blue); background: #fff; color: var(--blue-d); font-weight: 700; border-radius: 10px; font-size: 16px; }
+.calc-pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.calc-pad button { padding: 16px 0; font-size: 22px; font-weight: 700; border: 1px solid var(--line); background: #fafafa; border-radius: 10px; }
+
+/* ---- 一覧系 ---- */
+.list-wrap { flex: 1; overflow-y: auto; padding: 12px; }
+.hrow { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 8px; display: flex; gap: 12px; align-items: center; }
+.hrow .main { flex: 1; min-width: 0; }
+.hrow .t1 { font-weight: 800; font-size: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.hrow .t2 { font-size: 14px; color: #555; margin-top: 4px; word-break: break-all; }
+.hrow .amt { font-size: 20px; font-weight: 800; text-align: right; }
+.tag { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: #eee; color: #555; }
+.tag.v { background: #fdecea; color: var(--red); }
+.tag.s { background: #e6f6ec; color: var(--green); }
+.tag.p { background: #e6f5fc; color: var(--blue-d); }
+.voided .t2, .voided .amt { text-decoration: line-through; color: #aaa; }
+.field { display: block; font-size: 13px; color: var(--muted); font-weight: 700; margin: 12px 0 4px; }
+.inp { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; font-size: 17px; background: #fff; font-family: inherit; user-select: text; -webkit-user-select: text; }
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 14px; }
+.modal { background: #fff; border-radius: 14px; padding: 18px; width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto; }
+.modal h3 { margin: 0 0 4px; font-size: 18px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sold-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sbtn { position: relative; border: 2px solid var(--line); background: #fff; border-radius: 10px; padding: 18px 8px; font-size: 17px; font-weight: 700; text-align: center; }
+.sbtn.on { border-color: var(--red); background: #fdecea; color: var(--red); }
+.sbtn small { display: block; font-size: 12px; font-weight: 600; margin-top: 4px; }
+.note { font-size: 13px; color: var(--muted); line-height: 1.6; }
+.warn-box { background: #fff3e0; color: #8a4b00; border: 1px solid #f0d3a0; border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.6; margin: 10px 12px 0; }
+@media (max-width: 760px) { .split { flex-direction: column; } .left { flex: 0 0 44%; max-width: none; } .pay-wrap { flex-direction: column; } .pay-left { flex: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"></div>
+<div id="toast-host"></div>
+
+<script src="config.js" onerror="void 0"></script>
+<script src="firebase-config.js" onerror="void 0"></script>
+<script src="firebase-app-compat.js" onerror="void 0"></script>
+<script src="firebase-firestore-compat.js" onerror="void 0"></script>
+<script>
+// =====================================================================
+//  レジアプリ(提供前ボード・会計・売切・商品管理)
+//  データはシフトアプリ・定時報告アプリと同じ「GAS＋スプレッドシート(Dataシート)」に保存。複数タブレットは数秒おきに同期。
+//  Wi-Fiが無い時は端末に保存して、つながった時に自動で送信(未送信キュー)。
+//  config.js が空の時は「試験モード」(この端末だけ・保存はブラウザ内)で動きます。
+// =====================================================================
+const MOCK = /[?&]mock=1/.test(location.search);
+const FB_OK = !MOCK && !!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId && !/^YOUR_/.test(window.FIREBASE_CONFIG.projectId) && window.firebase);
+const GAS_OK = !MOCK && !FB_OK && !!window.REG_API_URL;
+
+// ---------------- 保存先の切替(GAS / 試験用ローカル) ----------------
+const Store = (function () {
+  if (FB_OK) {
+    // Firebase(Firestore): 複数タブレットが即時に同期。オフライン中は端末に保存し、復帰後に自動送信
+    firebase.initializeApp(window.FIREBASE_CONFIG);
+    const fs = firebase.firestore();
+    fs.enablePersistence({ synchronizeTabs: true }).catch((e) => console.warn("persistence", e && e.code));
+    const lastSnap = { fromCache: false };
+    return {
+      mode: "firebase",
+      isOnline: () => navigator.onLine !== false && !lastSnap.fromCache,
+      sub(coll, field, val, cb) {
+        let q = fs.collection(coll);
+        if (field) q = q.where(field, "==", val);
+        return q.onSnapshot({ includeMetadataChanges: true }, (snap) => {
+          lastSnap.fromCache = snap.metadata.fromCache;
+          cb(snap.docs.map((d) => ({ ...d.data(), id: d.id, _pending: d.metadata.hasPendingWrites })));
+        }, (err) => console.error("snapshot", coll, err));
+      },
+      set(coll, id, obj) { fs.collection(coll).doc(id).set(obj).catch((e) => console.error("set", e)); },
+      patch(coll, id, p) { fs.collection(coll).doc(id).set(p, { merge: true }).catch((e) => console.error("patch", e)); },
+      async getDoc(coll, id) { try { const d = await fs.collection(coll).doc(id).get(); return d.exists ? { ...d.data(), id: d.id } : null; } catch (e) { return null; } },
+    };
+  }
+  if (GAS_OK) {
+    const API = window.REG_API_URL;
+    const PFX = { orders: "regOrder:", products: "regProduct:", closings: "regClosing:" };
+    const cache = {};
+    const load = (c) => { if (!cache[c]) { try { cache[c] = JSON.parse(localStorage.getItem("regdb_" + c) || "{}"); } catch (e) { cache[c] = {}; } } return cache[c]; };
+    const save = (c) => { try { localStorage.setItem("regdb_" + c, JSON.stringify(cache[c])); } catch (e) {} };
+    let outbox = []; try { outbox = JSON.parse(localStorage.getItem("regOutbox") || "[]"); } catch (e) {}
+    const saveBox = () => { try { localStorage.setItem("regOutbox", JSON.stringify(outbox)); } catch (e) {} };
+    const isPending = (c, id) => outbox.some((x) => x.coll === c && x.id === id);
+    const keyOf = (c, id, doc) => (c === "orders" ? PFX.orders + doc.bd + ":" + id : PFX[c] + id);
+    const subs = [];
+    let lastOk = true, flushing = false, polling = false, flushGen = 0;
+    function docsOf(coll) { const c = load(coll); return Object.keys(c).map((id) => ({ ...c[id], id, _pending: isPending(coll, id) })); }
+    function emit() { subs.forEach((s) => s.cb(docsOf(s.coll).filter((d) => !s.field || d[s.field] === s.val))); }
+    function put(coll, id, doc) {
+      const c = load(coll); c[id] = doc; save(coll);
+      const k = keyOf(coll, id, doc);
+      const ex = outbox.find((x) => x.key === k);
+      if (ex) ex.v = (ex.v || 0) + 1; else outbox.push({ coll, id, key: k, v: 1 });
+      saveBox(); emit(); flush();
+    }
+    async function flush() {
+      if (flushing || !outbox.length) return;
+      flushing = true;
+      try {
+        while (outbox.length) {
+          const it = outbox[0], doc = load(it.coll)[it.id];
+          if (!doc) { outbox.shift(); saveBox(); continue; }
+          const v = it.v;
+          const res = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "set", key: it.key, value: JSON.stringify(doc) }) });
+          const j = await res.json();
+          if (!j || !j.ok) throw new Error("bad response");
+          if (it.v === v) outbox.shift();
+          saveBox(); flushGen++; lastOk = true; emit();
+        }
+      } catch (e) { lastOk = false; emit(); setTimeout(flush, 8000); }
+      finally { flushing = false; }
+    }
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      const g = flushGen;
+      try {
+        const set = new Set([PFX.products]);
+        subs.forEach((s) => { if (s.coll === "orders") set.add(PFX.orders + s.val + ":"); });
+        const arr = [...set];
+        const res = await fetch(API + "?action=getMany&keys=%5B%5D&prefixes=" + encodeURIComponent(JSON.stringify(arr)));
+        const j = await res.json();
+        if (!j || !j.lists) throw new Error("bad response");
+        lastOk = true;
+        if (g !== flushGen || flushing) { emit(); return; } // 送信が終わった直後の古い読み込みは捨てる
+        arr.forEach((pf) => {
+          const coll = pf === PFX.products ? "products" : "orders";
+          const c = load(coll), seen = {};
+          (j.lists[pf] || []).forEach((it) => {
+            const id = String(it.key).split(":").pop(); seen[id] = 1;
+            if (isPending(coll, id)) return;
+            try { c[id] = JSON.parse(it.value); } catch (e) {}
+          });
+          Object.keys(c).forEach((id) => {
+            if (seen[id] || isPending(coll, id)) return;
+            if (coll === "products" || PFX.orders + c[id].bd + ":" === pf) delete c[id];
+          });
+          save(coll);
+        });
+        emit();
+      } catch (e) { lastOk = false; emit(); }
+      finally { polling = false; }
+    }
+    setInterval(poll, 5000);
+    setInterval(flush, 15000);
+    window.addEventListener("online", () => { flush(); poll(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { flush(); poll(); } });
+    return {
+      mode: "gas",
+      isOnline: () => navigator.onLine !== false && lastOk,
+      sub(coll, field, val, cb) {
+        const s = { coll, field, val, cb }; subs.push(s);
+        setTimeout(() => { cb(docsOf(coll).filter((d) => !field || d[field] === val)); poll(); flush(); }, 0);
+        return () => { const i = subs.indexOf(s); if (i >= 0) subs.splice(i, 1); };
+      },
+      set(coll, id, obj) { put(coll, id, { ...obj }); },
+      patch(coll, id, p) { const cur = load(coll)[id] || {}; put(coll, id, { ...cur, ...p }); },
+      async getDoc(coll, id) {
+        if (isPending(coll, id)) return { ...load(coll)[id], id };
+        try {
+          const res = await fetch(API + "?action=get&key=" + encodeURIComponent(PFX[coll] + id));
+          const j = await res.json();
+          if (j && j.value) { const d = JSON.parse(j.value); load(coll)[id] = d; save(coll); return { ...d, id }; }
+          return null;
+        } catch (e) { const d = load(coll)[id]; return d ? { ...d, id } : null; }
+      },
+    };
+  }
+  // 試験モード: localStorage + BroadcastChannel (同じブラウザの別タブで複数台のように動く)
+  const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("reg_mock") : null;
+  const subs = [];
+  const rd = (c) => { try { return JSON.parse(localStorage.getItem("mock_" + c) || "{}"); } catch (e) { return {}; } };
+  const wr = (c, o) => localStorage.setItem("mock_" + c, JSON.stringify(o));
+  const offline = () => localStorage.getItem("mock_offline") === "1";
+  function fire() { subs.forEach((s) => s.run()); }
+  if (bc) bc.onmessage = () => fire();
+  const api = {
+    mode: "local",
+    isOnline: () => !offline(),
+    sub(coll, field, val, cb) {
+      const s = { run() { const o = rd(coll); cb(Object.keys(o).map((id) => ({ ...o[id], id })).filter((d) => !field || d[field] === val)); } };
+      subs.push(s); setTimeout(() => s.run(), 0);
+      return () => { const i = subs.indexOf(s); if (i >= 0) subs.splice(i, 1); };
+    },
+    set(coll, id, obj) { const o = rd(coll); o[id] = { ...obj, _pending: offline() }; wr(coll, o); fire(); bc && bc.postMessage(1); },
+    patch(coll, id, p) { const o = rd(coll); o[id] = { ...(o[id] || {}), ...p, _pending: offline() }; wr(coll, o); fire(); bc && bc.postMessage(1); },
+    async getDoc(coll, id) { const o = rd(coll); return o[id] ? { ...o[id], id } : null; },
+  };
+  window.__mock = {
+    setOffline(v) {
+      localStorage.setItem("mock_offline", v ? "1" : "0");
+      if (!v) { ["orders", "products", "closings", "meta"].forEach((c) => { const o = rd(c); Object.keys(o).forEach((k) => { delete o[k]._pending; }); wr(c, o); }); }
+      fire(); bc && bc.postMessage(1); render();
+    },
+  };
+  return api;
+})();
+
+// ---------------- ユーティリティ ----------------
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const yen = (n) => (n < 0 ? "-" : "") + "¥" + Math.abs(Math.round(n || 0)).toLocaleString("ja-JP");
+const pad2 = (n) => String(n).padStart(2, "0");
+function ymd(d) { d = d || new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function hm(ms) { const d = new Date(ms); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+const exclOf = (incl, rate) => (rate > 0 ? Math.round(incl / (1 + rate / 100)) : incl);
+const inclOf = (excl, rate) => (rate > 0 ? Math.round(excl * (1 + rate / 100)) : excl);
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+// 会計の集計
+function orderTotals(o) {
+  let incl = 0, excl = 0, cost = 0, qty = 0;
+  (o.items || []).forEach((it) => {
+    const li = it.unitIncl * it.qty;
+    incl += li; excl += exclOf(li, it.taxRate); cost += (Number(it.cost) || 0) * it.qty; qty += it.qty;
+  });
+  return { incl, excl, tax: incl - excl, cost, qty };
+}
+
+// ---------------- 状態 ----------------
+const state = {
+  view: "board",
+  products: [],
+  orders: [],         // 今日の会計
+  histDate: ymd(), histOrders: [],
+  today: ymd(),
+  draft: null,        // {guests, items:[{pid,name,qty,unitIncl,taxRate,cost}], cat:null}
+  pay: { method: "cash", received: "" },
+  deviceLetter: lsGet("reg_device", "A"),
+  tick: 0,
+  lastServed: null,
+};
+let unsubOrders = null, unsubHist = null;
+
+function subscribeOrders() {
+  if (unsubOrders) unsubOrders();
+  unsubOrders = Store.sub("orders", "bd", state.today, (list) => { state.orders = list; softRender(); });
+}
+function subscribeHist() {
+  if (unsubHist) unsubHist();
+  unsubHist = Store.sub("orders", "bd", state.histDate, (list) => { state.histOrders = list; softRender(); });
+}
+Store.sub("products", null, null, (list) => { state.products = list; softRender(); });
+
+let renderQueued = false;
+function softRender() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); }
+
+setInterval(() => {
+  const t = ymd();
+  if (t !== state.today) { state.today = t; subscribeOrders(); }
+  state.tick++;
+  if (state.view === "board") render();
+}, 20000);
+window.addEventListener("online", () => render());
+window.addEventListener("offline", () => render());
+
+// ---------------- 売切・商品 ----------------
+const activeProducts = () => state.products.filter((p) => !p.archived).sort((a, b) => (a.sort || 0) - (b.sort || 0) || String(a.name).localeCompare(String(b.name), "ja"));
+const isSold = (p) => p.soldOutDate === state.today; // 売切は当日だけ有効 = 翌日に自動で解除
+function categories() { const s = []; activeProducts().forEach((p) => { if (p.category && !s.includes(p.category)) s.push(p.category); }); return s; }
+
+// ---------------- 画面描画 ----------------
+function syncChips() {
+  const pend = state.orders.filter((o) => o._pending).length + state.products.filter((p) => p._pending).length;
+  const parts = [];
+  if (Store.mode === "local") parts.push(`<span class="chip test">試験モード(この端末だけ)</span>`);
+  if (!Store.isOnline()) parts.push(`<span class="chip off">📶 オフライン</span>`);
+  if (pend > 0) parts.push(`<span class="chip pend">未送信 ${pend}件</span>`);
+  if (!parts.length) parts.push(`<span class="chip ok">● 同期OK</span>`);
+  return parts.join(" ");
+}
+
+function render() {
+  const root = $("app");
+  const v = state.view;
+  let html = "";
+  if (v === "board") html = viewBoard();
+  else if (v === "guests") html = viewGuests();
+  else if (v === "items") html = viewItems();
+  else if (v === "pay") html = viewPay();
+  else if (v === "history") html = viewHistory();
+  else if (v === "soldout") html = viewSoldout();
+  else if (v === "products") html = viewProducts();
+  else if (v === "settings") html = viewSettings();
+  else if (v === "close" && window.viewClose) html = window.viewClose();
+  root.innerHTML = html;
+}
+
+function go(view) { state.view = view; render(); }
+
+// ---- 提供前ボード ----
+function viewBoard() {
+  const pend = state.orders.filter((o) => !o.voided && !o.servedAt).sort((a, b) => b.paidAt - a.paidAt); // 新しい→左、古い→右
+  const now = Date.now();
+  const cards = pend.map((o) => {
+    const el = Math.floor((now - o.paidAt) / 60000);
+    return `<div class="ocard ${el >= 20 ? "late" : ""}">
+      <div class="oh"><div class="no">${esc(o.no)} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
+        <div class="meta"><span>${hm(o.paidAt)} ／ ${o.guests}名</span><span>${el}分</span></div></div>
+      <div class="items">${(o.items || []).map((it) => `<div class="it"><span>${esc(it.name)}</span><span class="q">×${it.qty}</span></div>`).join("")}</div>
+      <button class="served" onclick="serve('${o.id}')">提供済</button>
+    </div>`;
+  }).join("");
+  return `
+    <div class="topbar">
+      <b style="font-size:18px">🍳 提供前</b><span class="chip">${esc(state.deviceLetter)}</span>
+      <div style="flex:1"></div>
+      ${syncChips()}
+      <div class="nav">
+        <button onclick="go('history')"><span class="ic">🧾</span>会計履歴</button>
+        <button onclick="go('soldout')"><span class="ic">🚫</span>売切</button>
+        <button onclick="go('products')"><span class="ic">🏷</span>商品</button>
+        <button onclick="go('close')"><span class="ic">📋</span>レジ締め</button>
+        <button onclick="go('settings')"><span class="ic">⚙</span>設定</button>
+      </div>
+    </div>
+    <div class="board">
+      <div class="board-side">
+        <button class="big-btn" onclick="startOrder()">会計</button>
+        <button class="side-btn" onclick="openServedList()">提供済を見る</button>
+      </div>
+      <div class="board-cards">${cards || `<div class="board-empty">提供待ちの注文はありません</div>`}</div>
+    </div>`;
+}
+function serve(id) {
+  const o = state.orders.find((x) => x.id === id);
+  if (!o) return;
+  Store.patch("orders", id, { servedAt: Date.now() });
+  state.lastServed = id;
+  toast(`${o.no} を提供済にしました`, { label: "元に戻す", fn: () => { Store.patch("orders", id, { servedAt: null }); } }, 6000);
+}
+function openServedList() {
+  const done = state.orders.filter((o) => !o.voided && o.servedAt).sort((a, b) => b.servedAt - a.servedAt).slice(0, 30);
+  showModal(`<h3>提供済（直近）</h3><p class="note">間違えて押した時は「戻す」で提供前に戻せます。</p>
+    ${done.map((o) => `<div class="hrow"><div class="main"><div class="t1">${esc(o.no)} <span class="tag s">${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span></div>
+      <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
+      <button class="btn" onclick="Store.patch('orders','${o.id}',{servedAt:null});closeModal()">戻す</button></div>`).join("") || `<p class="note">まだありません。</p>`}
+    <div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`);
+}
+
+// ---- 会計の流れ: 客数 ----
+function startOrder() { state.draft = { guests: 0, items: [], cat: null }; state.guestStr = ""; go("guests"); }
+function viewGuests() {
+  return `
+    <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">客数</div><span style="width:70px"></span></div>
+    <div class="center-wrap"><div class="panel" style="width:420px;max-width:100%">
+      <div class="quick">${[1, 2, 3, 4].map((n) => `<button onclick="setGuests(${n})">${n}名</button>`).join("")}</div>
+      <div class="disp">${esc(state.guestStr || "")}<span style="font-size:18px;color:var(--muted)"> ${state.guestStr ? "名" : "人数を入力"}</span></div>
+      <div class="keypad">
+        ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button onclick="gKey('${n}')">${n}</button>`).join("")}
+        <button onclick="gKey('C')">C</button><button onclick="gKey('0')">0</button><button class="go" onclick="setGuests(Number(state.guestStr)||0)">決定</button>
+      </div>
+    </div></div>`;
+}
+function gKey(k) {
+  if (k === "C") state.guestStr = ""; else if (state.guestStr.length < 2) state.guestStr = (state.guestStr + k).replace(/^0+/, "");
+  render();
+}
+function setGuests(n) {
+  if (!(n > 0)) { toast("人数を入れてください", null, 2000, true); return; }
+  state.draft.guests = n; go("items");
+}
+function cancelDraft() { state.draft = null; go("board"); }
+
+// ---- 商品選択 ----
+function draftTotal() { return state.draft.items.reduce((a, i) => a + i.unitIncl * i.qty, 0); }
+function viewItems() {
+  const d = state.draft;
+  const cats = categories();
+  const prods = activeProducts();
+  const cntOf = (pid) => (d.items.find((i) => i.pid === pid) || {}).qty || 0;
+  let tiles = "";
+  let crumb = `<span style="color:var(--muted);font-size:14px">商品を選んでください</span>`;
+  const tile = (p) => {
+    const sold = isSold(p), c = cntOf(p.id);
+    return `<button class="tile ${sold ? "sold" : ""}" ${sold ? "disabled" : `onclick="addItem('${p.id}')"`}>${c ? `<span class="cnt">${c}</span>` : ""}${esc(p.name)}<span class="pp">${yen(p.priceIncl)}</span></button>`;
+  };
+  if (d.cat) {
+    crumb = `<button onclick="state.draft.cat=null;render()">‹ 閉じる</button><b style="font-size:17px">${esc(d.cat)}</b>`;
+    tiles = prods.filter((p) => p.category === d.cat).map(tile).join("");
+  } else {
+    tiles = cats.map((c) => `<button class="tile cat" onclick="state.draft.cat='${esc(c).replace(/'/g, "\\'")}';render()">${esc(c)}</button>`).join("") + prods.filter((p) => !p.category).map(tile).join("");
+  }
+  if (!prods.length) tiles = `<div class="note" style="grid-column:1/-1;padding:20px">商品がまだ登録されていません。ボード画面の「商品」から登録してください。</div>`;
+  const lines = d.items.map((i, ix) => `<div class="line"><div class="nm">${esc(i.name)}</div>
+      <button class="qb" onclick="chgQty(${ix},-1)">−</button><div class="qn">${i.qty}</div><button class="qb" onclick="chgQty(${ix},1)">＋</button>
+      <div class="pr">${yen(i.unitIncl * i.qty)}</div></div>`).join("");
+  const qty = d.items.reduce((a, i) => a + i.qty, 0);
+  return `
+    <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">注文入力</div>${syncChips()}</div>
+    <div class="split">
+      <div class="left">
+        <div class="lh"><b>客数</b>${[1, 2, 3, 4].map((n) => `<button class="gbtn ${d.guests === n ? "on" : ""}" onclick="state.draft.guests=${n};render()">${n}</button>`).join("")}
+          <button class="gbtn ${d.guests > 4 ? "on" : ""}" onclick="changeGuests()">${d.guests > 4 ? d.guests + "名" : "任意"}</button></div>
+        <div class="lines">${lines || `<div class="note" style="padding:18px">右の商品をタップすると追加されます。</div>`}</div>
+        <div class="lfoot">
+          <div class="tot"><span class="note">${qty}点（税込）</span><span class="amt">${yen(draftTotal())}</span></div>
+          <div class="row-btns"><button class="btn danger" onclick="cancelDraft()">取消</button>
+            <button class="btn pri" ${qty ? "" : "disabled"} onclick="toPay()">支払いへ進む</button></div>
+        </div>
+      </div>
+      <div class="right"><div class="crumb">${crumb}</div><div class="tiles">${tiles}</div></div>
+    </div>`;
+}
+function changeGuests() {
+  const v = prompt("客数を入力", String(state.draft.guests || ""));
+  const n = Math.floor(Number(v));
+  if (n > 0 && n < 100) { state.draft.guests = n; render(); }
+}
+function addItem(pid) {
+  const p = state.products.find((x) => x.id === pid);
+  if (!p || isSold(p)) return;
+  const ex = state.draft.items.find((i) => i.pid === pid);
+  if (ex) ex.qty++;
+  else state.draft.items.push({ pid, name: p.name, qty: 1, unitIncl: Number(p.priceIncl) || 0, taxRate: Number(p.taxRate) || 0, cost: Number(p.cost) || 0 });
+  render();
+}
+function chgQty(ix, dlt) {
+  const it = state.draft.items[ix]; it.qty += dlt;
+  if (it.qty <= 0) state.draft.items.splice(ix, 1);
+  render();
+}
+
+// ---- 会計 ----
+function toPay() { state.pay = { method: "cash", received: "" }; go("pay"); }
+function viewPay() {
+  const d = state.draft, tot = draftTotal(), p = state.pay;
+  const rec = Number(p.received) || 0, change = rec - tot;
+  const calc = p.method === "cash" ? `
+    <div class="calc-top"><div><div class="lab">お預かり</div><div class="val">${rec ? yen(rec) : "¥0"}</div></div>
+      <div><div class="lab">お釣り</div><div class="val chg">${rec && change >= 0 ? yen(change) : "¥0"}</div></div></div>
+    <div class="calc-quick"><button onclick="pRecv('exact')">ちょうど</button><button onclick="pAdd(1000)">+1,000</button><button onclick="pAdd(5000)">+5,000</button><button onclick="pAdd(10000)">+10,000</button></div>
+    <div class="calc-pad">
+      ${[7, 8, 9].map((n) => `<button onclick="pKey('${n}')">${n}</button>`).join("")}<button onclick="pKey('C')">C</button>
+      ${[4, 5, 6].map((n) => `<button onclick="pKey('${n}')">${n}</button>`).join("")}<button onclick="pKey('B')">⌫</button>
+      ${[1, 2, 3].map((n) => `<button onclick="pKey('${n}')">${n}</button>`).join("")}<button onclick="pKey('00')">00</button>
+      <button onclick="pKey('0')" style="grid-column:span 4">0</button>
+    </div>` : `<div class="panel" style="text-align:center;padding:30px"><div style="font-size:18px;font-weight:700">${p.method === "card" ? "クレジットカード" : "PayPay"}で ${yen(tot)}</div><div class="note" style="margin-top:8px">決済端末での支払いが終わったら「会計を確定」を押してください。</div></div>`;
+  const canPay = p.method !== "cash" || rec >= tot;
+  return `
+    <div class="topbar"><button class="pill" onclick="go('items')">‹ 戻る</button><div class="title">お会計</div>${syncChips()}</div>
+    <div class="pay-wrap">
+      <div class="pay-left panel">
+        ${d.items.map((i) => `<div class="sumline"><span>${esc(i.name)} ×${i.qty}</span><span>${yen(i.unitIncl * i.qty)}</span></div>`).join("")}
+        <div class="sumline" style="color:var(--muted);font-size:14px"><span>客数</span><span>${d.guests}名</span></div>
+        <div class="sumline total"><span>合計</span><span>${yen(tot)}</span></div>
+      </div>
+      <div class="pay-right">
+        <div class="methods">${[["card", "クレカ"], ["paypay", "PayPay"], ["cash", "現金"]].map(([k, l]) => `<button class="${p.method === k ? "on" : ""}" onclick="state.pay.method='${k}';state.pay.received='';render()">${l}</button>`).join("")}</div>
+        ${calc}
+        <div class="row-btns" style="margin-top:12px"><button class="btn pri" style="font-size:20px;padding:18px" ${canPay ? "" : "disabled"} onclick="confirmPay()">会計を確定</button></div>
+      </div>
+    </div>`;
+}
+function pKey(k) {
+  let r = state.pay.received;
+  if (k === "C") r = ""; else if (k === "B") r = r.slice(0, -1); else r = (r + k).replace(/^0+/, "");
+  if (r.length > 7) return;
+  state.pay.received = r; render();
+}
+function pAdd(n) { state.pay.received = String((Number(state.pay.received) || 0) + n); render(); }
+function pRecv(x) { if (x === "exact") state.pay.received = String(draftTotal()); render(); }
+
+function nextNo() {
+  const k = "reg_cnt_" + state.today;
+  const n = (Number(lsGet(k, "0")) || 0) + 1; lsSet(k, String(n));
+  // 他の端末と番号が重ならないよう、端末の文字を先頭につける
+  return `${state.deviceLetter}-${String(n).padStart(3, "0")}`;
+}
+function confirmPay() {
+  const d = state.draft, tot = draftTotal(), p = state.pay;
+  if (!d || !d.items.length) return;
+  const rec = Number(p.received) || 0;
+  if (p.method === "cash" && rec < tot) return;
+  const id = uid();
+  const o = {
+    bd: state.today, no: nextNo(), device: state.deviceLetter, guests: d.guests,
+    items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
+    total: tot, method: p.method, received: p.method === "cash" ? rec : tot, change: p.method === "cash" ? rec - tot : 0,
+    paidAt: Date.now(), servedAt: null, voided: false, voidedAt: null, source: "pos",
+  };
+  Store.set("orders", id, o);
+  state.draft = null;
+  state.view = "board"; render();
+  toast(`会計完了 ${o.no}　${yen(tot)}${p.method === "cash" ? `（お釣り ${yen(o.change)}）` : ""}`, null, 3500);
+}
+
+// ---- 会計履歴・取消 ----
+function viewHistory() {
+  const list = state.histOrders.slice().sort((a, b) => b.paidAt - a.paidAt);
+  const live = list.filter((o) => !o.voided);
+  const sum = live.reduce((a, o) => a + orderTotals(o).incl, 0);
+  const mname = { cash: "現金", card: "クレカ", paypay: "PayPay" };
+  return `
+    <div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">会計履歴</div>${syncChips()}</div>
+    <div class="warn-box" style="display:flex;gap:10px;align-items:center;background:#fff;border-color:var(--line);color:var(--text)">
+      <input class="inp" type="date" style="width:auto" value="${state.histDate}" onchange="state.histDate=this.value;subscribeHist();render()" />
+      <div style="flex:1;text-align:right;font-size:15px">${live.length}件　合計 <b style="font-size:20px">${yen(sum)}</b></div>
+    </div>
+    <div class="list-wrap">${list.map((o) => {
+      const st = orderTotals(o);
+      const tag = o.voided ? `<span class="tag v">取消</span>` : o.servedAt ? `<span class="tag s">提供済 ${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span>` : `<span class="tag p">提供前</span>`;
+      return `<div class="hrow ${o.voided ? "voided" : ""}"><div class="main">
+        <div class="t1">${esc(o.no)} <span style="font-weight:600;color:#666">${hm(o.paidAt)}</span> ${tag} <span class="tag">${mname[o.method] || ""}</span> ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
+        <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
+        <div class="amt">${yen(st.incl)}</div>
+        ${o.voided ? "" : `<button class="btn danger" onclick="voidOrder('${o.id}')">会計取消</button>`}</div>`;
+    }).join("") || `<p class="note" style="padding:14px">この日の会計はありません。</p>`}</div>`;
+}
+function voidOrder(id) {
+  const o = state.histOrders.find((x) => x.id === id) || state.orders.find((x) => x.id === id);
+  if (!o) return;
+  showModal(`<h3>会計を取り消しますか？</h3><p class="note">${esc(o.no)}（${yen(orderTotals(o).incl)}）を取り消します。売上・商品点数の集計から外れます。</p>
+    <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">やめる</button>
+    <button class="btn danger" style="flex:1" onclick="doVoid('${id}')">取り消す</button></div>`);
+}
+function doVoid(id) { Store.patch("orders", id, { voided: true, voidedAt: Date.now() }); closeModal(); toast("会計を取り消しました", null, 2500); }
+
+// ---- 売切設定 ----
+function viewSoldout() {
+  const prods = activeProducts();
+  return `
+    <div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">売切設定</div>${syncChips()}</div>
+    <div class="list-wrap"><p class="note">タップで「売切」にします。売切は<b>翌日に自動で解除</b>されます（もう一度タップで今すぐ解除）。他のタブレットにもすぐ反映されます。</p>
+      <div class="sold-grid">${prods.map((p) => `<button class="sbtn ${isSold(p) ? "on" : ""}" onclick="toggleSold('${p.id}')">${esc(p.name)}<small>${isSold(p) ? "売切中（タップで解除）" : "販売中"}</small></button>`).join("") || '<p class="note">商品がありません。</p>'}</div></div>`;
+}
+function toggleSold(id) {
+  const p = state.products.find((x) => x.id === id);
+  Store.patch("products", id, { soldOutDate: isSold(p) ? "" : state.today });
+}
+
+// ---- 商品管理 ----
+function viewProducts() {
+  const prods = activeProducts();
+  const arch = state.products.filter((p) => p.archived);
+  return `
+    <div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">商品管理</div>
+      <button class="pill on" onclick="editProduct('')">＋ 商品追加</button></div>
+    <div class="list-wrap">
+      ${state.products.length === 0 ? `<div class="panel" style="margin-bottom:10px"><b>最初に</b><p class="note">エアレジの商品一覧をもとにした初期商品を登録できます（価格が分かっているものは入力済み、他は¥0なので後で直してください）。</p><button class="btn pri" style="width:100%" onclick="seedProducts()">初期商品を登録する</button></div>` : ""}
+      ${prods.map((p) => `<div class="hrow" onclick="editProduct('${p.id}')" style="cursor:pointer"><div class="main"><div class="t1">${esc(p.name)} ${p.category ? `<span class="tag">${esc(p.category)}</span>` : ""} ${Number(p.priceIncl) === 0 ? '<span class="tag v">価格未設定</span>' : ""}</div>
+        <div class="t2">税込 ${yen(p.priceIncl)}／税抜 ${yen(exclOf(p.priceIncl, p.taxRate))}／原価 ${yen(p.cost)}／税率 ${p.taxRate || 0}%</div></div><span style="color:var(--blue-d);font-weight:700">編集</span></div>`).join("")}
+      ${arch.length ? `<p class="note" style="margin-top:16px">非表示の商品（${arch.length}）：${arch.map((p) => `<a href="#" onclick="Store.patch('products','${p.id}',{archived:false});return false">${esc(p.name)}</a>`).join("、")}（タップで復活）</p>` : ""}
+    </div>`;
+}
+function editProduct(id) {
+  const p = state.products.find((x) => x.id === id) || { name: "", category: "", priceIncl: 0, taxRate: 10, cost: 0, sort: (state.products.length + 1) * 10 };
+  window.__editId = id;
+  const cats = categories();
+  showModal(`<h3>${id ? "商品を編集" : "商品を追加"}</h3>
+    <label class="field">商品名</label><input class="inp" id="pf_name" value="${esc(p.name)}" />
+    <label class="field">カテゴリ（空欄＝トップに表示）</label><input class="inp" id="pf_cat" list="pf_cats" value="${esc(p.category)}" /><datalist id="pf_cats">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+    <label class="field">税率</label>
+    <select class="inp" id="pf_rate" onchange="pfSync('rate')"><option value="10" ${Number(p.taxRate) === 10 ? "selected" : ""}>10%</option><option value="8" ${Number(p.taxRate) === 8 ? "selected" : ""}>8%（軽減）</option><option value="0" ${!Number(p.taxRate) ? "selected" : ""}>非課税・税なし</option></select>
+    <div class="grid2"><div><label class="field">税込価格（円）</label><input class="inp" id="pf_incl" type="number" inputmode="numeric" value="${p.priceIncl}" oninput="pfSync('incl')" /></div>
+      <div><label class="field">税抜価格（円）</label><input class="inp" id="pf_excl" type="number" inputmode="numeric" value="${exclOf(p.priceIncl, Number(p.taxRate))}" oninput="pfSync('excl')" /></div></div>
+    <div class="grid2"><div><label class="field">原価（円）</label><input class="inp" id="pf_cost" type="number" inputmode="numeric" value="${p.cost || 0}" /></div>
+      <div><label class="field">表示順（小さいほど先）</label><input class="inp" id="pf_sort" type="number" inputmode="numeric" value="${p.sort || 0}" /></div></div>
+    <p class="note">税込か税抜のどちらかを入れると、もう一方は自動で計算されます。</p>
+    <div class="row-btns" style="margin-top:12px">
+      ${id ? `<button class="btn danger" onclick="archiveProduct('${id}')">非表示にする</button>` : ""}
+      <button class="btn" style="flex:1" onclick="closeModal()">閉じる</button>
+      <button class="btn pri" onclick="saveProduct()">保存</button></div>`);
+}
+function pfSync(from) {
+  const rate = Number($("pf_rate").value);
+  if (from === "incl" || from === "rate") $("pf_excl").value = exclOf(Number($("pf_incl").value) || 0, rate);
+  else $("pf_incl").value = inclOf(Number($("pf_excl").value) || 0, rate);
+}
+function saveProduct() {
+  const name = $("pf_name").value.trim();
+  if (!name) { toast("商品名を入れてください", null, 2000, true); return; }
+  const id = window.__editId || uid();
+  const data = { name, category: $("pf_cat").value.trim(), taxRate: Number($("pf_rate").value) || 0, priceIncl: Math.round(Number($("pf_incl").value) || 0),
+    cost: Math.round(Number($("pf_cost").value) || 0), sort: Number($("pf_sort").value) || 0, archived: false };
+  if (!window.__editId) data.soldOutDate = "";
+  Store.patch("products", id, data);
+  closeModal();
+}
+function archiveProduct(id) { Store.patch("products", id, { archived: true }); closeModal(); }
+function seedProducts() {
+  if (state.products.length) return;
+  const S = [
+    ["サンド", "だし巻き卵サンド", 600], ["サンド", "明太子だし巻き卵サンド", 700], ["サンド", "牛しぐれだし巻き卵サンド", 700],
+    ["サンド", "スモークサーモンだし巻き卵サンド", 800], ["サンド", "うなぎだし巻き卵サンド", 1000],
+    ["トッピング", "サーモン増し", 100], ["トッピング", "明太子トッピング", 100], ["トッピング", "肉増し", 0], ["トッピング", "卵単品", 0], ["トッピング", "マヨorカラシ無し", 0],
+    ["ドリンク", "コーヒー牛乳", 300], ["ドリンク", "常滑牛乳", 300], ["ドリンク", "ラムネ", 300], ["ドリンク", "ジンジャーエール", 300],
+    ["ドリンク", "オレンジジュース", 300], ["ドリンク", "サイダー", 300], ["ドリンク", "ホットコーヒー", 300], ["ドリンク", "コーンスープ", 300],
+    ["ドリンク", "アサヒビール", 0], ["ドリンク", "金シャチビール", 750], ["ドリンク", "単品ドリンク", 0],
+    ["", "地元割", 0], ["", "テイクアウト資材", 50],
+  ];
+  S.forEach(([cat, name, price], i) => Store.set("products", "seed_" + String(i + 1).padStart(2, "0"), { name, category: cat, priceIncl: price, taxRate: 10, cost: 0, sort: (i + 1) * 10, archived: false, soldOutDate: "" }));
+  toast("初期商品を登録しました。価格・原価を確認してください", null, 4000);
+}
+
+// ---- 設定 ----
+function viewSettings() {
+  return `
+    <div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">設定</div><span style="width:70px"></span></div>
+    <div class="list-wrap"><div class="panel">
+      <label class="field" style="margin-top:0">このタブレットの記号（会計番号の先頭に付きます。タブレットごとに変えてください）</label>
+      <div style="display:flex;gap:8px">${["A", "B", "C", "D"].map((l) => `<button class="gbtn ${state.deviceLetter === l ? "on" : ""}" style="padding:12px 22px;font-size:18px" onclick="setDevice('${l}')">${l}</button>`).join("")}</div>
+      <label class="field">保存先</label>
+      <div class="note">${Store.mode === "firebase" ? "Firebase（複数タブレットで即時に同期・オフライン対応）。人件費・予算はGASから読み込みます" : Store.mode === "gas" ? "Googleスプレッドシート（GAS）。複数タブレットは数秒おきに同期、オフライン中は端末に保存して復帰後に自動送信" : "試験モード（この端末だけ）。<b>config.js</b> にGASのURLを入れると本番になります"}</div>
+    </div></div>`;
+}
+function setDevice(l) { state.deviceLetter = l; lsSet("reg_device", l); render(); }
+
+// ---------------- 共通UI ----------------
+let toastTimer = null;
+function toast(msg, action, ms, bad) {
+  const h = $("toast-host");
+  h.innerHTML = `<div class="toast ${bad ? "bad" : ""}"><span>${esc(msg)}</span>${action ? `<button id="toast-act">${esc(action.label)}</button>` : ""}</div>`;
+  if (action) $("toast-act").onclick = () => { action.fn(); h.innerHTML = ""; };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { h.innerHTML = ""; }, ms || 3000);
+}
+function showModal(inner) { $("modal").innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">${inner}</div></div>`; }
+function closeModal() { $("modal").innerHTML = ""; }
+
+// ---------------- 起動 ----------------
+(function boot() {
+  try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {}); } catch (e) {}
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  subscribeOrders(); subscribeHist();
+  render();
+})();
+</script>
+<script src="budget-core.js" onerror="void 0"></script>
+<script src="close.js" onerror="void 0"></script>
+</body>
+</html>
