@@ -6,10 +6,18 @@
   const WD = ["日", "月", "火", "水", "木", "金", "土"];
   const DENOMS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
   const DNAME = { 10000: "1万円札", 5000: "5千円札", 1000: "千円札", 500: "500円玉", 100: "100円玉", 50: "50円玉", 10: "10円玉", 5: "5円玉", 1: "1円玉" };
-  // レジ金として残す上限枚数。それ以外(超えた分・上限なし以外の硬貨)は本日銀行入金(売上封筒金)に入れる
-  const KEEP = { 5000: 5, 1000: 25, 500: 20, 100: Infinity, 50: Infinity };
+  // レジ金として残す枚数: 5千円札10枚、千円札25枚(5千円札が2枚以下なら35枚)、500円玉20枚、100円玉・50円玉は全部。残りは銀行入金(売上封筒金)
+  const keepOf = (d, c5000) => (d === 5000 ? 10 : d === 1000 ? (c5000 <= 2 ? 35 : 25) : d === 500 ? 20 : (d === 100 || d === 50) ? Infinity : 0);
+  const SAND_KW = ["卵サンド", "サーモン", "牛しぐれ", "うなぎ", "明太子"], DRINK_KW = ["コーヒー", "牛乳", "コヒ", "ホトコヒ", "ジンジャ", "オレンジ", "ラムネ", "サイダー", "ドリンク", "ビール"];
+  function kindOf(name) {
+    const p = state.products.find((x) => x.name === name), c = p ? p.category : "";
+    if (c === "サンド") return "sand"; if (c === "ドリンク") return "drink"; if (c === "トッピング") return "";
+    if (/増し|トッピング/.test(name)) return "";
+    if (SAND_KW.some((k) => name.includes(k))) return "sand"; if (DRINK_KW.some((k) => name.includes(k))) return "drink"; return "";
+  }
+  const RESET_CHECKS = ["入金をして通帳に丸を打ち、写真を撮影した", "丸を打った入金額とリセットする金額が一致している", "リセットする前の画面を撮影した", "2枚の写真と入金完了の報告をグループLINEに送った"];
   const DIFF_CHECKS = ["全てのお金を再チェックした", "100円棒銀の本数を確認した", "金庫の中のお金を確認した", "レジは全て会計済みになっている", "売上は全て反映されている"];
-  const C = { date: null, loaded: false, f: {}, prev: { rest: 0, cum: 0, cumDet: {} }, bud: { ok: false }, saved: false };
+  const C = { date: null, loaded: false, f: {}, prev: { rest: 0, cum: 0, cumDet: {}, bar: null }, bud: { ok: false }, saved: false };
 
   const n0 = (v) => Math.max(0, Math.floor(Number(v) || 0));
   const n2 = (v) => Math.round(v).toLocaleString("ja-JP");
@@ -70,10 +78,10 @@
     const cl = await Store.getDoc("closings", d);
     if (cl) { C.f = cl.form || {}; C.saved = true; }
     // 直近の締めデータ(昨日レジ残り金・累計銀行入金の引き継ぎ)。休みの日があっても最大10日さかのぼる
-    C.prev = { rest: Number(lsGet("reg_lastRest", "0")) || 0, cum: 0, cumDet: {}, found: false };
+    C.prev = { rest: Number(lsGet("reg_lastRest", "0")) || 0, cum: 0, cumDet: {}, bar: null, found: false };
     for (let k = 1; k <= 10; k++) {
       const p = await Store.getDoc("closings", shiftDate(d, -k));
-      if (p) { C.prev = { rest: p.restTotal || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, found: true, date: p.date }; break; }
+      if (p) { C.prev = { rest: p.restTotal || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, bar: p.bar == null ? null : Number(p.bar), found: true, date: p.date }; break; }
     }
     try {
       if (window.RegBudget) {
@@ -97,8 +105,7 @@
     const src = d === state.today ? state.orders : (d === state.histDate ? state.histOrders : []);
     return src.filter((o) => !o.voided);
   }
-  function catOf(name) { const p = state.products.find((x) => x.name === name); return p ? p.category : ""; }
-
+  
   // ---------- 計算 ----------
   function calc() {
     const f = C.f, orders = dayOrders(C.date);
@@ -114,20 +121,26 @@
     const autoRows = Object.keys(prod).sort((a, b) => prod[b] - prod[a]).map((k) => ({ name: k, qty: prod[k] }));
     const rows = f.prodEdited && Array.isArray(f.prod) ? f.prod : autoRows;
     let sand = 0, drink = 0;
-    rows.forEach((r) => { const c = catOf(r.name), q = n0(r.qty); if (c === "サンド") sand += q; else if (c === "ドリンク") drink += q; });
+    rows.forEach((r) => { const k = kindOf(r.name), q = n0(r.qty); if (k === "sand") sand += q; else if (k === "drink") drink += q; });
     // 紙幣・硬貨 → 本日銀行入金 / 本日レジ残り金
     const bankD = {}, restD = {}; let bank = 0, rest = 0;
     DENOMS.forEach((d) => {
-      const c = n0(f["c" + d]); const keep = Math.min(c, KEEP[d] == null ? 0 : KEEP[d]);
+      const c = n0(f["c" + d]); const keep = Math.min(c, keepOf(d, n0(f.c5000)));
       if (keep) { restD[d] = keep; rest += keep * d; }
       if (c - keep) { bankD[d] = c - keep; bank += (c - keep) * d; }
     });
-    const cash = by.cash || 0;
-    const left = cash + C.prev.rest, right = bank + rest, diff = right - left; // 正=実際の金額が多い
-    const cumBefore = f.zeroBefore ? 0 : C.prev.cum;
+    const cashAuto = by.cash || 0;
+    const cash = f.cashOv !== undefined && f.cashOv !== "" ? n0(f.cashOv) : cashAuto;
+    const profitAuto = Math.round(profit);
+    const profitFinal = f.profitOv !== undefined && f.profitOv !== "" ? n0(f.profitOv) : profitAuto;
+    const barEntered = f.bar !== undefined && f.bar !== "";
+    const barUsed = barEntered && C.prev.bar != null ? Math.max(0, C.prev.bar - n0(f.bar)) : 0; // 棒銀の使用本数(前日より減った本数)
+    const barAdd = barUsed * 5000;
+    const left = cash + C.prev.rest + barAdd, right = bank + rest, diff = right - left; // 正=実際の金額が多い
+    const cumBefore = C.prev.cum;
     const cumIncl = cumBefore + bank;
     const cumDet = {};
-    DENOMS.forEach((d) => { const v = (f.zeroBefore ? 0 : (C.prev.cumDet[d] || 0)) + (bankD[d] || 0); if (v) cumDet[d] = v; });
+    DENOMS.forEach((d) => { const v = (C.prev.cumDet[d] || 0) + (bankD[d] || 0); if (v) cumDet[d] = v; });
     const cumAfter = f.deposited ? 0 : cumIncl;
     let bud = null;
     if (C.bud && C.bud.ok && window.RegBudget) {
@@ -135,8 +148,8 @@
       const hours = RegBudget.totalLaborHours(), labor = RegBudget.laborCost();
       bud = { excl, hours, labor, rate: excl > 0 ? labor / excl * 100 : 0, budget: RegBudget.effectiveBudget(), breakdown: RegBudget.budgetBreakdownText(), u: RegBudget.unitInfo(), monthBudget: RegBudget.state.monthBudget, wage: RegBudget.state.avgWage, list: RegBudget.cumulativeStaffList() };
     }
-    return { orders, sales, excl, profit, by, cash, autoRows, rows, sand, drink, bankD, restD, bank, rest, left, right, diff, cumBefore, cumIncl, cumDet, cumAfter,
-      avgServe: servCnt ? servSum / servCnt : null, over20, bud, bar: n0(f.bar) };
+    return { orders, sales, excl, profit: profitFinal, profitAuto, by, cash, cashAuto, barEntered, barUsed, barAdd, autoRows, rows, sand, drink, bankD, restD, bank, rest, left, right, diff, cumBefore, cumIncl, cumDet, cumAfter,
+      avgServe: servCnt ? servSum / servCnt : null, over20, bud, bar: n0(f.bar), cumBeforeRaw: cumBefore };
   }
   const detLines = (m) => { const k = DENOMS.filter((d) => m[d]); return k.length ? k.map((d) => `${DNAME[d]} ${m[d]}枚`).join("、") : "なし"; };
   const isDepositDay = () => { const w = dinfo(C.date).dow; return w === 1 || w === 5; };
@@ -151,7 +164,8 @@
     L.push(`昨日レジ残り金 ${yen(C.prev.rest)}`, "");
     L.push(`本日銀行入金 ${yen(r.bank)}`); DENOMS.filter((d) => r.bankD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.bankD[d]}枚`));
     L.push("", `本日レジ残り金合計 ${yen(r.rest)}`); DENOMS.filter((d) => r.restD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.restD[d]}枚`));
-    L.push("", `100円棒銀 残り本数 ${r.bar}本`, "", `レジ金差異 ${yen(r.diff)}`, "");
+    L.push("", `100円棒銀 残り本数 ${r.bar}本`); if (r.barUsed > 0) L.push(`棒銀使用本数 ${r.barUsed}本`);
+    L.push("", `レジ金差異 ${yen(r.diff)}`, "");
     L.push(`累計銀行入金 ${yen(r.cumIncl)}`); DENOMS.filter((d) => r.cumDet[d]).forEach((d) => L.push(`${DNAME[d]} ${r.cumDet[d]}枚`));
     L.push("", "商品点数"); r.rows.forEach((x) => { if (n0(x.qty)) L.push(`${x.name} ${n0(x.qty)}個`); });
     L.push("", `ドリンク比率 = サンド系${r.sand}個 / ドリンク系${r.drink}個 = ${ratio}%`);
@@ -202,19 +216,27 @@
   function sDiff(r) {
     const d = r.diff;
     return `<div class="sub">現金売上 + 昨日レジ残り金 　=　 銀行入金 + レジ残り金合計</div>
-      <div style="margin-top:6px;font-size:16px;line-height:1.9">${yen(r.cash)} + ${yen(C.prev.rest)} = ${yen(r.left)}<br>${yen(r.bank)} + ${yen(r.rest)} = ${yen(r.right)}</div>
+      <div style="margin-top:6px;font-size:16px;line-height:1.9">${yen(r.cash)} + ${yen(C.prev.rest)}${r.barAdd ? ` + 棒銀${r.barUsed}本×¥5,000(${yen(r.barAdd)})` : ""} = ${yen(r.left)}<br>${yen(r.bank)} + ${yen(r.rest)} = ${yen(r.right)}</div>
       <div class="row sep"><b>レジ金差異</b><b class="big ${d === 0 ? "ok" : "ng"}">${yen(d)}</b></div>
       ${d !== 0 ? `<div class="warn">${d > 0 ? "実際の金額が多い状態です。" : "実際の金額が足りない状態です。"}下の確認項目を全てチェックしてください。</div>
         <div class="box"><div class="t"><span>差異が出たときの確認</span></div>${DIFF_CHECKS.map((t, i) => chkRow("dc" + i, t)).join("")}</div>` : ""}`;
   }
   function sCum(r) {
-    const dep = isDepositDay();
+    const dep = isDepositDay(), f = C.f;
+    let act;
+    if (f.deposited) {
+      act = `<div class="warn ok" style="color:#2F6F4E">✓ リセット済みです（保存すると累計が0円になります）</div><button class="btn2" onclick="clUndoReset()">リセットを取り消す</button>`;
+    } else if (f.resetOpen) {
+      act = `<div class="box"><div class="t"><span>リセット前の確認（全て必須）</span></div>${RESET_CHECKS.map((t, i) => chkRow("rc" + i, t)).join("")}</div>
+        <button class="btn1" ${RESET_CHECKS.every((_, i) => f["rc" + i]) ? "" : "disabled style=\"opacity:.4\""} onclick="clReset()">リセットを確定する（${yen(r.cumIncl)}）</button><button class="btn3" onclick="clTog('resetOpen')">やめる</button>`;
+    } else {
+      act = dep ? `<button class="btn1" onclick="clTog('resetOpen')">銀行入金完了 → 累計をリセット</button><button class="btn3" onclick="clTog('resetOpen')">累計銀行入金をリセット（入金日以外）</button>`
+        : `<button class="btn2" onclick="clTog('resetOpen')">累計銀行入金をリセット</button>`;
+    }
     return `<h2>累計銀行入金 <span>${dep ? "本日は入金日(月・金)です" : "入金日は月・金です"}</span></h2>
       <div class="row dash"><span class="lab">本日分を除く累計</span><b class="big" style="font-size:20px">${yen(r.cumBefore)}</b></div>
       <div class="row sep"><b>本日分を含む累計</b><b class="big">${yen(r.cumIncl)}</b></div>
-      <div class="sub" style="margin:8px 0">▶ 紙幣・硬貨の内訳: ${detLines(r.cumDet)}</div>
-      <button class="btn1" style="${C.f.deposited ? "background:#2F6F4E" : ""}" onclick="clTog('deposited')">${C.f.deposited ? "✓ 銀行入金完了（保存すると累計がリセットされます）" : "銀行入金完了 → 累計をリセット"}</button>
-      <button class="btn2" onclick="clZero()">${C.f.zeroBefore ? "✓ 累計を0から数え直しています（もう一度押すと戻す）" : "累計銀行入金をリセット"}</button>`;
+      <div class="sub" style="margin:8px 0">▶ 紙幣・硬貨の内訳: ${detLines(r.cumDet)}</div>${act}`;
   }
   function sRatio(r) {
     return `<div class="row dash"><span class="lab">サンド系 合計</span><b class="big" style="font-size:20px">${r.sand}個</b></div>
@@ -251,18 +273,42 @@
       + `<button class="btn3" onclick="clStaffAdd()">＋ スタッフを追加</button>`;
   }
 
+  function sExch(r) {
+    if (!r.barEntered) return `<div class="sub">棒銀の残り本数を入力してください（必須）。</div>`;
+    const rows = [];
+    if (r.bar <= 1) rows.push(`<div class="warn">⚠ 100円棒銀が残り${r.bar}本です。両替してください。</div>`);
+    rows.push(`<div class="row dash"><span class="lab">棒銀の使用本数（前日より減った本数）</span><b>${C.prev.bar == null ? "—（前日の記録なし）" : r.barUsed + "本"}</b></div>`);
+    return rows.join("");
+  }
+  function missing(r) {
+    const m = [], f = C.f;
+    if (!(r.profit > 0)) m.push("粗利総額");
+    if (!r.barEntered) m.push("100円棒銀 残り本数");
+    if (!r.rows.some((x) => String(x.name || "").trim() && n0(x.qty) > 0)) m.push("商品点数（名前と数量の入った行を1つ以上）");
+    if (!f.bag0 || !f.bag1) m.push("袋の確認");
+    if (r.diff !== 0 && !DIFF_CHECKS.every((_, i) => f["dc" + i])) m.push("差異が出たときの確認項目");
+    return m;
+  }
+  function sMiss(r) {
+    const m = missing(r);
+    return m.length ? `<div class="warn">保存するには次が必要です：${m.join("、")}</div>` : "";
+  }
+  function sText(r) { return esc(reportText(r)); }
+
   // ---------- 画面更新(入力中のフォームは作り直さない) ----------
   function refresh() {
     const r = calc();
     const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
-    set("s-sales", sSales(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r));
+    set("s-sales", sSales(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r)); set("s-exch", sExch(r)); set("s-miss", sMiss(r)); set("s-text", sText(r));
+    const sb = $c("s-save"); if (sb) sb.disabled = missing(r).length > 0;
     const a = $c("tb"), b = $c("tr"); if (a) a.textContent = yen(r.bank); if (b) b.textContent = yen(r.rest);
-    const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "レジ締めを保存";
+    const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存";
   }
   window.clRefresh = refresh;
   window.clSet = (k, v) => { C.f[k] = v; C.saved = false; refresh(); };
   window.clTog = (k) => { C.f[k] = !C.f[k]; C.saved = false; refresh(); };
-  window.clZero = () => { C.f.zeroBefore = !C.f.zeroBefore; C.saved = false; refresh(); };
+  window.clReset = () => { C.f.deposited = true; C.f.resetOpen = false; C.saved = false; refresh(); };
+  window.clUndoReset = () => { C.f.deposited = false; [0, 1, 2, 3].forEach((i) => { C.f["rc" + i] = false; }); C.saved = false; refresh(); };
   window.clDate = (d) => { if (!d) return; state.histDate = d; subscribeHist(); loadDay(d); };
   function ensureProd() { if (!C.f.prodEdited) { C.f.prod = calc().autoRows.map((x) => ({ ...x })); C.f.prodEdited = true; } }
   window.clProd = (i, k, v) => { ensureProd(); C.f.prod[i][k] = v; C.saved = false; refresh(); };
@@ -283,9 +329,11 @@
   };
   window.clSave = () => {
     const r = calc();
-    if (r.diff !== 0 && !DIFF_CHECKS.every((_, i) => C.f["dc" + i])) { toast("レジ金差異があります。確認項目を全てチェックしてください", null, 4000, true); return; }
+    const miss = missing(r);
+    if (miss.length) { toast("保存できません：" + miss.join("、"), null, 4500, true); return; }
     Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, cashSales: r.cash, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank, diff: r.diff,
-      cumBefore: r.cumBefore, cumIncl: r.cumIncl, cumAfter: r.cumAfter, cumAfterDetail: C.f.deposited ? {} : r.cumDet, avgServe: r.avgServe, sand: r.sand, drink: r.drink, savedAt: Date.now() });
+      staff: C.f.staff || "", prevRest: C.prev.rest, bar: r.bar, barUsed: r.barUsed, coins: DENOMS.reduce((a, d) => { a[d] = n0(C.f["c" + d]); return a; }, {}), products: r.rows,
+      cumBefore: r.cumBefore, cumIncl: r.cumIncl, cumAfter: r.cumAfter, cumAfterDetail: C.f.deposited ? {} : r.cumDet, cumBackup: C.f.deposited ? { cum: r.cumIncl, det: r.cumDet } : null, resetAt: C.f.deposited ? Date.now() : null, lastDate: C.date, avgServe: r.avgServe, sand: r.sand, drink: r.drink, savedAt: Date.now() });
     lsSet("reg_lastRest", String(r.rest));
     if (r.bud && C.bud.ok) {
       const b = r.bud, u = b.u, ex = C.bud.existing || {};
@@ -303,21 +351,21 @@
   // スプレッドシート貼り付け用
   window.clSheet = () => {
     const to = C.date, from = shiftDate(to, -6);
-    showModal(`<h3>スプレッドシート貼り付け用</h3><p class="note">日付範囲を選んでコピーし、スプレッドシートに貼り付けます（過去30日以内・保存済みの日だけ）。</p>
+    showModal(`<h3>スプレッドシート貼り付け用</h3><p class="note">日付の範囲（30日前まで）を選び、売上だけ・粗利だけを別々にコピーできます。</p>
       <div class="grid2"><div><label class="field">開始</label><input class="inp" id="sh_from" type="date" value="${from}" /></div><div><label class="field">終了</label><input class="inp" id="sh_to" type="date" value="${to}" /></div></div>
-      <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">閉じる</button><button class="btn pri" onclick="clSheetGo()">コピーする</button></div><div id="sh_out"></div>`);
+      <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">閉じる</button><button class="btn pri" onclick="clSheetGo('sales')">売上をコピー</button><button class="btn pri" onclick="clSheetGo('profit')">粗利をコピー</button></div><div id="sh_out"></div>`);
   };
-  window.clSheetGo = async () => {
+  window.clSheetGo = async (kind) => {
     let a = $c("sh_from").value; const b = $c("sh_to").value; if (!a || !b || a > b) return;
     const lim = shiftDate(ymd(), -30); if (a < lim) a = lim;
-    const lines = []; let d = a, guard = 0;
+    const vals = []; let d = a, guard = 0;
     while (d <= b && guard++ < 40) {
       const c = await Store.getDoc("closings", d);
-      if (c) { const di = dinfo(d); lines.push([`${di.m}/${di.d}(${di.w})`, c.sales || 0, c.cashSales || 0, c.profit || 0, c.bankToday || 0, c.restTotal || 0, c.diff || 0, c.cumIncl || 0].join("\t")); }
+      vals.push(c ? (kind === "profit" ? c.profit || 0 : c.sales || 0) : "");
       d = shiftDate(d, 1);
     }
-    const t = lines.join("\n");
-    $c("sh_out").innerHTML = `<p class="note" style="margin-top:10px">${lines.length}日分（日付・総売上・現金売上・粗利総額・銀行入金・レジ残り金・レジ金差異・累計銀行入金）</p><textarea class="inp" style="height:160px" readonly>${esc(t)}</textarea>`;
+    const t = vals.join("\n");
+    $c("sh_out").innerHTML = `<p class="note" style="margin-top:10px">${a}〜${b}の${kind === "profit" ? "粗利" : "売上"}（1日1行・未保存の日は空行）</p><textarea class="inp" style="height:160px" readonly>${esc(t)}</textarea>`;
     try { await navigator.clipboard.writeText(t); toast("コピーしました", null, 2000); } catch (e) {}
   };
 
@@ -332,7 +380,10 @@
       <h1>売上報告</h1>
       <div class="sub" style="margin:-4px 0 10px">日付のバッジをタップすると、別の日の締めを開けます。${state.today !== C.date ? "（過去の日を表示中）" : ""}</div>
       <div class="card"><h2>担当者</h2><input class="in l" placeholder="氏名を入力" value="${esc(f.staff || "")}" oninput="clSet('staff',this.value)" /></div>
-      <div class="card"><h2>売上 <span>レジの会計から自動集計</span></h2><div id="s-sales">${sSales(r)}</div></div>
+      <div class="card"><h2>売上 <span>レジの会計から自動集計</span></h2><div id="s-sales">${sSales(r)}</div>
+        <div class="sub" style="margin-top:10px">レジを使えなかった日などは、ここで手入力して直せます（空欄＝自動の値）。</div>
+        <div class="prow"><span class="lab" style="width:36%">現金売上(修正)</span><input class="in" type="number" inputmode="numeric" placeholder="自動 ${r.cashAuto}" value="${f.cashOv === undefined ? "" : f.cashOv}" oninput="clSet('cashOv',this.value)" /></div>
+        <div class="prow"><span class="lab" style="width:36%">粗利総額(修正)</span><input class="in" type="number" inputmode="numeric" placeholder="自動 ${r.profitAuto}" value="${f.profitOv === undefined ? "" : f.profitOv}" oninput="clSet('profitOv',this.value)" /></div></div>
       <div class="card"><h2>スプレッドシート貼り付け用 <span>日付範囲を選んでコピー(過去30日以内)</span></h2><button class="btn4" onclick="clSheet()">開く</button></div>
       <div class="card"><h2>レジ残り金</h2><div class="row"><span class="lab">昨日レジ残り金</span><span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
         <div class="sub">前回保存時のレジ残り金が自動で入っています。違う場合は修正してください。</div></div>
@@ -340,7 +391,7 @@
         <div class="row dash"><span class="lab">本日銀行入金</span><b class="big" id="tb">${yen(r.bank)}</b></div><div class="row dash"><span class="lab">本日レジ残り金合計</span><b class="big" id="tr">${yen(r.rest)}</b></div>
         <div class="sub">5千円札5枚・千円札25枚・500円玉20枚・100円玉・50円玉はレジ金として残り、それ以外は銀行入金（売上封筒金）に入ります。</div></div>
       <div class="card"><h2>本日の銀行入金・レジ残り金 内訳</h2><div id="s-bd">${sBd(r)}</div></div>
-      <div class="card"><h2>両替指示 <span>棒銀の残り本数を入力</span></h2><div class="row"><span class="lab">100円棒銀 残り本数</span><span style="width:50%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.bar || ""}" oninput="clSet('bar',this.value)" /></span></div></div>
+      <div class="card"><h2>両替指示 <span>棒銀の残り本数を入力（必須）</span></h2><div class="row"><span class="lab">100円棒銀 残り本数</span><span style="width:50%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.bar === undefined ? "" : f.bar}" oninput="clSet('bar',this.value)" /></span></div><div id="s-exch">${sExch(r)}</div></div>
       <div class="card"><h2>レジ金差異</h2><div id="s-diff">${sDiff(r)}</div></div>
       <div class="card" id="s-cum">${sCum(r)}</div>
       <div class="card"><h2>商品点数 <span>レジの会計から自動集計（直せます）</span></h2><div id="s-prodrows">${sProdRows(r)}</div></div>
@@ -356,8 +407,9 @@
         <div class="sub" style="margin-top:8px">欠品商品（売切に設定中: ${esc(soldNames() || "なし")}）／特記事項</div>
         <textarea class="in l" style="height:80px;margin-top:6px" oninput="clSet('soldout',this.value)">${esc(f.soldout || "")}</textarea>
         <textarea class="in l" style="height:60px;margin-top:8px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
-      <button class="btn1" id="s-save" style="font-size:18px;padding:18px" onclick="clSave()">${C.saved ? "✓ 保存済み（もう一度保存する）" : "レジ締めを保存"}</button>
-      <button class="btn4" style="margin-top:10px;padding:16px;font-size:16px" onclick="clCopy()">LINE報告用の文面をコピー</button>
+      <div id="s-miss">${sMiss(r)}</div>
+      <button class="btn1" id="s-save" style="font-size:18px;padding:18px" ${missing(r).length ? "disabled" : ""} onclick="clSave()">${C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存"}</button>
+      <div class="card" style="margin-top:14px"><h2>LINE報告用テキスト <span>長押しで選択してコピーできます</span></h2><div id="s-text" style="white-space:pre-wrap;font-size:14px;line-height:1.7;user-select:text;-webkit-user-select:text">${sText(r)}</div></div>
       <div style="height:30px"></div>
     </div></div>`;
   };
