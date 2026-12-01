@@ -82,7 +82,7 @@
     C.prev = { rest: Number(lsGet("reg_lastRest", "0")) || 0, cum: 0, cumDet: {}, bar: null, found: false };
     for (let k = 1; k <= 10; k++) {
       const p = await Store.getDoc("closings", shiftDate(d, -k));
-      if (p) { C.prev = { rest: p.restTotal || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, bar: p.bar == null ? null : Number(p.bar), found: true, date: p.date }; break; }
+      if (p) { C.prev = { rest: (p.restTotal || 0) + ((p.post && p.post.cash) || 0), postCash: (p.post && p.post.cash) || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, bar: p.bar == null ? null : Number(p.bar), found: true, date: p.date }; break; }
     }
     try {
       if (window.RegBudget) {
@@ -331,7 +331,7 @@
     const miss = missing(r);
     if (miss.length) { toast("保存できません：" + miss.join("、"), null, 4500, true); return; }
     Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, cashSales: r.cash, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank, diff: r.diff,
-      staff: C.f.staff || "", prevRest: C.prev.rest, bar: r.bar, barUsed: r.barUsed, coins: DENOMS.reduce((a, d) => { a[d] = n0(C.f["c" + d]); return a; }, {}), products: r.rows,
+      excl: Math.round(r.excl), post: null, teijiRep: null, staff: C.f.staff || "", prevRest: C.prev.rest, bar: r.bar, barUsed: r.barUsed, coins: DENOMS.reduce((a, d) => { a[d] = n0(C.f["c" + d]); return a; }, {}), products: r.rows,
       cumBefore: r.cumBefore, cumIncl: r.cumIncl, cumAfter: r.cumAfter, cumAfterDetail: C.f.deposited ? {} : r.cumDet, cumBackup: C.f.deposited ? { cum: r.cumIncl, det: r.cumDet } : null, resetAt: C.f.deposited ? Date.now() : null, lastDate: C.date, avgServe: r.avgServe, sand: r.sand, drink: r.drink, savedAt: Date.now() });
     lsSet("reg_lastRest", String(r.rest));
     if (r.bud && C.bud.ok) {
@@ -343,7 +343,9 @@
           budgetUnit: Math.round(u.budgetUnit), salesUnit: Math.round(u.salesUnit), achievedByAmount: b.excl >= b.budget, achieved: u.ok };
       } else delete rep.final;
       rawSet("teijiReport:" + C.date + ":close", rep);
+      Store.patch("closings", C.date, { teijiRep: rep });
     }
+    syncCl = null;
     C.saved = true; refresh(); toast("レジ締めを保存しました（翌日の「昨日レジ残り金」・累計に引き継がれます）", null, 3500);
   };
 
@@ -360,13 +362,47 @@
     const vals = []; let d = a, guard = 0;
     while (d <= b && guard++ < 40) {
       const c = await Store.getDoc("closings", d);
-      vals.push(c ? (kind === "profit" ? c.profit || 0 : c.sales || 0) : "");
+      vals.push(c ? (kind === "profit" ? (c.profit || 0) + ((c.post && c.post.profit) || 0) : (c.sales || 0) + ((c.post && c.post.incl) || 0)) : "");
       d = shiftDate(d, 1);
     }
     const t = vals.join("\n");
     $c("sh_out").innerHTML = `<p class="note" style="margin-top:10px">${a}〜${b}の${kind === "profit" ? "粗利" : "売上"}（1日1行・未保存の日は空行）</p><textarea class="inp" style="height:160px" readonly>${esc(t)}</textarea>`;
     try { await navigator.clipboard.writeText(t); toast("コピーしました", null, 2000); } catch (e) {}
   };
+
+  // ---------- 締め保存後の会計(当日の売上に加算 / 現金はレジ残り金に加算) ----------
+  let syncCl = null, syncAt = 0, syncBusy = false;
+  async function syncPostClose() {
+    if (syncBusy) return; syncBusy = true;
+    try {
+      const day = state.today;
+      if (!syncCl || syncCl.date !== day || Date.now() - syncAt > 60000) { syncCl = await Store.getDoc("closings", day); syncAt = Date.now(); }
+      const cl = syncCl;
+      if (!cl || cl.excl == null) return;
+      let incl = 0, excl = 0, profit = 0, cash = 0;
+      state.orders.filter((o) => !o.voided).forEach((o) => { const t = orderTotals(o); incl += t.incl; excl += t.excl; profit += t.excl - t.cost; if (o.method === "cash") cash += t.incl; });
+      const post = { incl: incl - (cl.sales || 0), excl: excl - (cl.excl || 0), profit: Math.round(profit - (cl.profit || 0)), cash: cash - (cl.cashSales || 0) };
+      const old = cl.post || { incl: 0, excl: 0, profit: 0, cash: 0 };
+      if (post.incl === old.incl && post.excl === old.excl && post.cash === old.cash && post.profit === old.profit) return;
+      const val = (post.incl || post.excl || post.cash || post.profit) ? post : null;
+      Store.patch("closings", day, { post: val });
+      syncCl = { ...cl, post: val };
+      // シフト管理アプリの予算達成判定に使う報告も、当日の売上(税抜)に直す
+      if (cl.teijiRep) {
+        const rep = { ...cl.teijiRep, sales: Math.round((cl.excl || 0) + post.excl) };
+        if (rep.final) {
+          const f = { ...rep.final }; f.sales = rep.sales;
+          f.salesUnit = f.hours > 0 ? Math.round(f.sales / f.hours) : 0;
+          f.achievedByAmount = f.sales >= f.budget;
+          f.achieved = f.budgetUnit > 0 && f.hours > 0 && f.sales / f.hours >= f.budgetUnit;
+          rep.final = f;
+        }
+        rawSet("teijiReport:" + day + ":close", rep);
+      }
+      if (state.view === "close") refresh();
+    } catch (e) {} finally { syncBusy = false; }
+  }
+  setInterval(syncPostClose, 6000);
 
   // ---------- 画面 ----------
   window.viewClose = function () {
@@ -380,10 +416,11 @@
       <div class="sub" style="margin:-4px 0 10px">日付のバッジをタップすると、別の日の締めを開けます。${state.today !== C.date ? "（過去の日を表示中）" : ""}</div>
       <div class="card"><h2>担当者</h2><input class="in l" placeholder="氏名を入力" value="${esc(f.staff || "")}" oninput="clSet('staff',this.value)" /></div>
       <div class="card"><h2>売上 <span>レジの会計から自動集計</span></h2><div id="s-sales">${sSales(r)}</div>
+        <div class="sub" style="margin-top:8px">保存した後に入った会計は、当日の売上として扱われ、シフト管理アプリの予算判定にも自動で反映されます。現金の分は、翌日の「昨日レジ残り金」に自動で加算されます。</div>
 </div>
       <div class="card"><h2>スプレッドシート貼り付け用 <span>日付範囲を選んでコピー(過去30日以内)</span></h2><button class="btn4" onclick="clSheet()">開く</button></div>
       <div class="card"><h2>レジ残り金</h2><div class="row"><span class="lab">昨日レジ残り金</span>${C.prev.found ? `<b class="big" style="font-size:22px">${yen(C.prev.rest)}</b></div>
-        <div class="sub">前回保存した報告（${esc(C.prev.date || "")}）のレジ残り金が自動で入っています。</div>` : `<span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
+        <div class="sub">前回保存した報告（${esc(C.prev.date || "")}）のレジ残り金が自動で入っています。${C.prev.postCash ? `締め後の現金売上 ${yen(C.prev.postCash)} も加算済みです。` : ""}</div>` : `<span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
         <div class="sub">前回の保存データが見つかりません。今回だけ手入力してください。</div>`}</div>
       <div class="card"><h2>本日の紙幣・硬貨枚数</h2>${DENOMS.map(cntRow).join("")}
         <div class="row dash"><span class="lab">本日銀行入金</span><b class="big" id="tb">${yen(r.bank)}</b></div><div class="row dash"><span class="lab">本日レジ残り金合計</span><b class="big" id="tr">${yen(r.rest)}</b></div>
