@@ -346,6 +346,7 @@
       Store.patch("closings", C.date, { teijiRep: rep });
     }
     syncCl = null;
+    try { setTimeout(() => window.freeeSync && window.freeeSync(), 3000); } catch (e) {}
     C.saved = true; refresh(); toast("レジ締めを保存しました（翌日の「昨日レジ残り金」・累計に引き継がれます）", null, 3500);
   };
 
