@@ -270,6 +270,7 @@ async function load(date) {
 }
 window.RegBudget = {
   state, load, effectiveBudget, budgetCalc, budgetBreakdownText, unitInfo, totalLaborHours, cumulativeStaffList, periodHoursBreakdown,
+  isHolidayStr: (s) => isPublicHoliday(new Date(s + "T00:00:00")),
   plannedBreakdown: () => periodHoursBreakdown(0, Infinity),
   laborCost: () => totalLaborHours() * state.avgWage,
 };
