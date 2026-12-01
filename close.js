@@ -15,6 +15,7 @@
     if (/増し|トッピング/.test(name)) return "";
     if (SAND_KW.some((k) => name.includes(k))) return "sand"; if (DRINK_KW.some((k) => name.includes(k))) return "drink"; return "";
   }
+  window.regKind = kindOf;
   const RESET_CHECKS = ["入金をして通帳に丸を打ち、写真を撮影した", "丸を打った入金額とリセットする金額が一致している", "リセットする前の画面を撮影した", "2枚の写真と入金完了の報告をグループLINEに送った"];
   const DIFF_CHECKS = ["全てのお金を再チェックした", "100円棒銀の本数を確認した", "金庫の中のお金を確認した", "レジは全て会計済みになっている", "売上は全て反映されている"];
   const C = { date: null, loaded: false, f: {}, prev: { rest: 0, cum: 0, cumDet: {}, bar: null }, bud: { ok: false }, saved: false };
