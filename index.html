@@ -364,7 +364,7 @@ function subscribeHist() {
 Store.sub("products", null, null, (list) => { state.products = list; softRender(); });
 
 let renderQueued = false;
-function softRender() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); }
+function softRender() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; if (state.view === "close" && window.clRefresh) { window.clRefresh(); return; } render(); }); }
 
 setInterval(() => {
   const t = ymd();
