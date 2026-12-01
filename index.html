@@ -35,6 +35,12 @@ button { font-family: inherit; cursor: pointer; }
 .chip.test { background: #fff3e0; color: #b36200; }
 
 /* ---- 提供前ボード ---- */
+.cntbar { display: flex; gap: 8px; align-items: stretch; padding: 6px 12px; background: #fff; border-bottom: 1px solid var(--line, #ddd); overflow-x: auto; flex-shrink: 0; }
+.cntbar .cb { display: flex; align-items: baseline; gap: 8px; background: #f1f6fb; border-radius: 10px; padding: 6px 14px; white-space: nowrap; }
+.cntbar .cb span { font-size: 14px; color: #555; font-weight: 700; }
+.cntbar .cb b { font-size: 26px; line-height: 1.1; }
+.cntbar .cb.sand { background: #fff3dc; } .cntbar .cb.sand b { color: #c46a00; }
+.cntbar .cb-note { align-self: center; font-size: 12px; color: #999; margin-left: auto; white-space: nowrap; }
 .board { flex: 1; display: flex; min-height: 0; }
 .board-cards { flex: 1; display: flex; gap: 10px; padding: 12px; overflow-x: auto; overflow-y: hidden; align-items: stretch; }
 .board-empty { margin: auto; color: var(--muted); font-size: 18px; }
@@ -456,6 +462,13 @@ setInterval(() => {
 function go(view) { state.view = view; render(); }
 
 // ---- 提供前ボード ----
+function countBar(pend) {
+  const kind = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "サンド" ? "sand" : ""; });
+  let sand = 0; const by = {};
+  pend.forEach((o) => (o.items || []).forEach((it) => { if (kind(it.name) === "sand") sand += it.qty; by[it.name] = (by[it.name] || 0) + it.qty; }));
+  const sel = activeProducts().filter((p) => p.showCount);
+  return `<div class="cntbar"><div class="cb sand"><span>サンド</span><b>${sand}</b></div>${sel.map((p) => `<div class="cb"><span>${esc(p.name)}</span><b>${by[p.name] || 0}</b></div>`).join("")}<div class="cb-note">提供前の数</div></div>`;
+}
 function viewBoard() {
   const pend = state.orders.filter((o) => !o.voided && !o.servedAt).sort((a, b) => b.paidAt - a.paidAt); // 新しい→左、古い→右
   const now = Date.now();
@@ -482,6 +495,7 @@ function viewBoard() {
         <button onclick="go('settings')"><span class="ic">⚙</span>設定</button>
       </div>
     </div>
+    ${countBar(pend)}
     <div class="board">
       <div class="board-side">
         <button class="big-btn" onclick="startOrder()">会計</button>
@@ -724,6 +738,7 @@ function editProduct(id) {
       <div><label class="field">税抜価格（円）</label><input class="inp" id="pf_excl" type="number" inputmode="numeric" value="${exclOf(p.priceIncl, Number(p.taxRate))}" oninput="pfSync('excl')" /></div></div>
     <div class="grid2"><div><label class="field">原価（円）</label><input class="inp" id="pf_cost" type="number" inputmode="numeric" value="${p.cost || 0}" /></div>
       <div><label class="field">表示順（小さいほど先）</label><input class="inp" id="pf_sort" type="number" inputmode="numeric" value="${p.sort || 0}" /></div></div>
+    <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:700"><input type="checkbox" id="pf_show" ${p.showCount ? "checked" : ""} style="width:22px;height:22px" />提供前画面の上部に、提供前の数を表示する</label>
     <p class="note">税込か税抜のどちらかを入れると、もう一方は自動で計算されます。</p>
     <div class="row-btns" style="margin-top:12px">
       ${id ? `<button class="btn danger" onclick="archiveProduct('${id}')">非表示にする</button>` : ""}
@@ -740,7 +755,7 @@ function saveProduct() {
   if (!name) { toast("商品名を入れてください", null, 2000, true); return; }
   const id = window.__editId || uid();
   const data = { name, category: $("pf_cat").value.trim(), taxRate: Number($("pf_rate").value) || 0, priceIncl: Math.round(Number($("pf_incl").value) || 0),
-    cost: Math.round(Number($("pf_cost").value) || 0), sort: Number($("pf_sort").value) || 0, archived: false };
+    cost: Math.round(Number($("pf_cost").value) || 0), sort: Number($("pf_sort").value) || 0, showCount: $("pf_show").checked, archived: false };
   if (!window.__editId) data.soldOutDate = "";
   Store.patch("products", id, data);
   closeModal();
