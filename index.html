@@ -360,7 +360,7 @@ function orderTotals(o) {
   let incl = 0, excl = 0, cost = 0, qty = 0;
   (o.items || []).forEach((it) => {
     const li = it.unitIncl * it.qty;
-    incl += li; excl += exclOf(li, it.taxRate); cost += (Number(it.cost) || 0) * it.qty; qty += it.qty;
+    incl += li; excl += (lsGet("reg_taxmode", "exempt") === "exempt" ? li : exclOf(li, it.taxRate)); cost += (Number(it.cost) || 0) * it.qty; qty += it.qty;
   });
   return { incl, excl, tax: incl - excl, cost, qty };
 }
@@ -796,5 +796,6 @@ function closeModal() { $("modal").innerHTML = ""; }
 <script src="budget-core.js" onerror="void 0"></script>
 <script src="close.js" onerror="void 0"></script>
 <script src="analysis.js" onerror="void 0"></script>
+<script src="freee.js" onerror="void 0"></script>
 </body>
 </html>
