@@ -1,37 +1,80 @@
 // =====================================================================
-//  レジ締め(売上報告) — index.html から読み込まれます
-//  レジの会計データから 総売上・粗利・商品点数・ドリンク比率・平均提供時間 を自動計算。
-//  現金の数え入力 → レジ金差異 → LINE用の文面を作ってコピー。
-//  ※人件費・予算判定(打刻・シフト連携)は次の段階で追加します。
+//  レジ締め(売上報告) — 以前の「売上報告(dashi-close)」アプリの画面・計算ルールをそのまま引き継ぎ、
+//  レジの会計データで分かる所は自動入力にしたもの。index.html から読み込まれます。
 // =====================================================================
 (function () {
-  const C = { date: null, loaded: null, f: {}, carry: { prevRest: 0, cumBank: 0, cumBankDetail: { 10000: 0, 5000: 0, 1000: 0 } }, saved: false };
-  const BANK = [10000, 5000, 1000];
-  const REST = [5000, 1000, 500, 100, 50];
+  const WD = ["日", "月", "火", "水", "木", "金", "土"];
+  const DENOMS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
+  const DNAME = { 10000: "1万円札", 5000: "5千円札", 1000: "千円札", 500: "500円玉", 100: "100円玉", 50: "50円玉", 10: "10円玉", 5: "5円玉", 1: "1円玉" };
+  // レジ金として残す上限枚数。それ以外(超えた分・上限なし以外の硬貨)は本日銀行入金(売上封筒金)に入れる
+  const KEEP = { 5000: 5, 1000: 25, 500: 20, 100: Infinity, 50: Infinity };
+  const DIFF_CHECKS = ["全てのお金を再チェックした", "100円棒銀の本数を確認した", "金庫の中のお金を確認した", "レジは全て会計済みになっている", "売上は全て反映されている"];
+  const C = { date: null, loaded: false, f: {}, prev: { rest: 0, cum: 0, cumDet: {} }, bud: { ok: false }, saved: false };
+
+  const n0 = (v) => Math.max(0, Math.floor(Number(v) || 0));
   const n2 = (v) => Math.round(v).toLocaleString("ja-JP");
   const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
-  const n = (v) => Math.max(0, Math.floor(Number(v) || 0));
-  const WD = ["日", "月", "火", "水", "木", "金", "土"];
+  const $c = (id) => document.getElementById(id);
+  function dinfo(d) { const x = new Date(d + "T00:00:00"); return { m: x.getMonth() + 1, d: x.getDate(), w: WD[x.getDay()], dow: x.getDay() }; }
+  function shiftDate(d, k) { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() + k); return ymd(x); }
+  function soldNames() { return state.products.filter((p) => !p.archived && p.soldOutDate === state.today).map((p) => p.name).join("\n"); }
 
-  function dateInfo(d) { const x = new Date(d + "T00:00:00"); return { m: x.getMonth() + 1, d: x.getDate(), w: WD[x.getDay()], dow: x.getDay() }; }
-  function prevDate(d) { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() - 1); return ymd(x); }
+  // ---------- スタイル(以前の売上報告アプリの配色) ----------
+  const st = document.createElement("style");
+  st.textContent = `
+  .cl{flex:1;overflow-y:auto;background:#F4F2EC;color:#1f1d1a;-webkit-user-select:text;user-select:text}
+  .cl-in{max-width:720px;margin:0 auto;padding:14px 16px 60px}
+  .cl .back{border:none;background:none;color:#8B6F4E;font-weight:700;font-size:15px;padding:6px 0}
+  .cl .hd{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+  .cl .hd small{letter-spacing:.14em;color:#8B6F4E;font-weight:700;font-size:13px}
+  .cl .badge{background:#1f1d1a;color:#fff;border-radius:6px;padding:7px 14px;font-weight:700;font-size:15px;border:none;position:relative}
+  .cl h1{margin:8px 0 10px;font-size:34px;font-weight:900;border-bottom:3px solid #1f1d1a;padding-bottom:12px}
+  .cl .card{background:#FDFCF8;border:1px solid #DDD6C4;border-radius:14px;padding:16px;margin-bottom:12px}
+  .cl .card h2{margin:0 0 10px;font-size:18px;font-weight:800;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .cl .card h2 span{font-size:12px;font-weight:700;color:#8B6F4E;text-align:right}
+  .cl .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0}
+  .cl .row.sep{border-top:2px solid #1f1d1a;margin-top:6px;padding-top:12px}
+  .cl .row.dash{border-top:1px dashed #DDD6C4}
+  .cl .big{font-size:24px;font-weight:900}
+  .cl .lab{color:#555;font-size:15px}
+  .cl .in{border:1px solid #CFC7B2;border-radius:8px;padding:12px;font-size:18px;text-align:right;background:#fff;width:100%;font-family:inherit}
+  .cl .in.l{text-align:left}
+  .cl .cnt{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .cl .cnt .nm{width:92px;font-size:15px;color:#444}
+  .cl .cnt .in{flex:1}
+  .cl .cnt .u{width:22px;color:#777;font-size:14px}
+  .cl .sub{font-size:12.5px;color:#8a8579;line-height:1.6}
+  .cl .box{border:1px solid #DDD6C4;border-radius:12px;padding:12px 14px;margin:10px 0;background:#fff}
+  .cl .box .t{display:flex;justify-content:space-between;font-weight:800;font-size:16px;border-bottom:1px solid #DDD6C4;padding-bottom:6px;margin-bottom:6px}
+  .cl .chk{display:flex;align-items:center;gap:12px;padding:12px 4px;border-top:1px dashed #DDD6C4;font-size:16px;cursor:pointer}
+  .cl .chk i{width:26px;height:26px;border:2px solid #9a948a;border-radius:7px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:900;color:#fff}
+  .cl .chk.on i{background:#2F6F4E;border-color:#2F6F4E}
+  .cl .warn{color:#B5541E;font-weight:700;font-size:14px;line-height:1.6;margin:8px 0}
+  .cl .ok{color:#2F6F4E} .cl .ng{color:#B5541E}
+  .cl .btn1{display:block;width:100%;border:none;border-radius:12px;padding:15px;font-size:16px;font-weight:800;background:#86694A;color:#fff;margin-top:8px;font-family:inherit}
+  .cl .btn2{display:block;width:100%;border:1px solid #B5541E;border-radius:12px;padding:14px;font-size:15px;font-weight:800;background:#fff;color:#B5541E;margin-top:8px;font-family:inherit}
+  .cl .btn3{display:block;width:100%;border:1.5px dashed #CFC7B2;border-radius:12px;padding:13px;font-size:15px;font-weight:700;background:#fff;color:#86694A;margin-top:8px;font-family:inherit}
+  .cl .btn4{display:block;border:1px solid #86694A;border-radius:12px;padding:13px;font-size:15px;font-weight:800;background:#fff;color:#86694A;width:100%;font-family:inherit}
+  .cl .prow{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .cl .prow .in{width:auto}
+  .cl .x{border:none;background:none;color:#B5541E;font-size:20px;font-weight:800;padding:6px}
+  .cl select.in{text-align:left}
+  .cl a{color:#86694A;font-weight:700}
+  `;
+  document.head.appendChild(st);
 
+  // ---------- 読み込み ----------
   async function loadDay(d) {
-    C.date = d; C.loaded = false; C.f = {}; C.saved = false;
+    C.date = d; C.loaded = false; C.f = {}; C.saved = false; C.bud = { ok: false };
+    render();
     const cl = await Store.getDoc("closings", d);
-    const prev = await Store.getDoc("closings", prevDate(d));
-    const di = dateInfo(d);
-    // 累計銀行入金は 月曜・金曜 にリセット
-    const resetDay = di.dow === 1 || di.dow === 5;
-    const pBank = (prev && prev.cumBank) || 0;
-    const pDet = (prev && prev.cumBankDetail) || { 10000: 0, 5000: 0, 1000: 0 };
-    C.carry = {
-      prevRest: prev ? prev.restTotal || 0 : Number(lsGet("reg_lastRest", "0")) || 0,
-      cumBankBase: resetDay ? 0 : pBank,
-      cumDetBase: resetDay ? { 10000: 0, 5000: 0, 1000: 0 } : pDet,
-    };
-    if (cl) C.f = cl.form || {};
-    C.bud = { ok: false };
+    if (cl) { C.f = cl.form || {}; C.saved = true; }
+    // 直近の締めデータ(昨日レジ残り金・累計銀行入金の引き継ぎ)。休みの日があっても最大10日さかのぼる
+    C.prev = { rest: Number(lsGet("reg_lastRest", "0")) || 0, cum: 0, cumDet: {}, found: false };
+    for (let k = 1; k <= 10; k++) {
+      const p = await Store.getDoc("closings", shiftDate(d, -k));
+      if (p) { C.prev = { rest: p.restTotal || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, found: true, date: p.date }; break; }
+    }
     try {
       if (window.RegBudget) {
         const r = await RegBudget.load(d);
@@ -46,7 +89,7 @@
     } catch (e) { C.bud = { ok: false }; }
     if (!Array.isArray(C.f.staffHours)) C.f.staffHours = [];
     if (C.f.soldout == null) C.f.soldout = soldNames();
-    C.loaded = true; C.saved = !!cl;
+    C.loaded = true;
     render();
   }
 
@@ -54,114 +97,82 @@
     const src = d === state.today ? state.orders : (d === state.histDate ? state.histOrders : []);
     return src.filter((o) => !o.voided);
   }
+  function catOf(name) { const p = state.products.find((x) => x.name === name); return p ? p.category : ""; }
 
+  // ---------- 計算 ----------
   function calc() {
     const f = C.f, orders = dayOrders(C.date);
-    let sales = 0, profit = 0, servSum = 0, servCnt = 0, over20 = 0;
+    let sales = 0, excl = 0, profit = 0, servSum = 0, servCnt = 0, over20 = 0;
+    const by = { cash: 0, card: 0, paypay: 0 };
     const prod = {};
     orders.forEach((o) => {
       const t = orderTotals(o);
-      sales += t.incl; profit += t.excl - t.cost;
+      sales += t.incl; excl += t.excl; profit += t.excl - t.cost; by[o.method] = (by[o.method] || 0) + t.incl;
       (o.items || []).forEach((i) => { prod[i.name] = (prod[i.name] || 0) + i.qty; });
       if (o.servedAt) { const m = (o.servedAt - o.paidAt) / 60000; servSum += m; servCnt++; if (m >= 20) over20++; }
     });
-    const pcat = {};
-    state.products.forEach((p) => { pcat[p.name] = p.category; });
+    const autoRows = Object.keys(prod).sort((a, b) => prod[b] - prod[a]).map((k) => ({ name: k, qty: prod[k] }));
+    const rows = f.prodEdited && Array.isArray(f.prod) ? f.prod : autoRows;
     let sand = 0, drink = 0;
-    Object.keys(prod).forEach((k) => { if (pcat[k] === "サンド") sand += prod[k]; else if (pcat[k] === "ドリンク") drink += prod[k]; });
-    const bank = BANK.reduce((a, k) => a + k * n(f["b" + k]), 0);
-    const rest = REST.reduce((a, k) => a + k * n(f["r" + k]), 0);
-    const bar = n(f.bar);
-    const cashSales = orders.filter((o) => o.method === "cash").reduce((a, o) => a + orderTotals(o).incl, 0);
-    // 差異 = (実際の現金 = 銀行入金 + 残り金) − (前日残り + 現金売上)
-    const diff = bank + rest - (C.carry.prevRest + cashSales);
-    const cumBank = (C.carry.cumBankBase || 0) + bank;
-    const cumDet = {}; BANK.forEach((k) => { cumDet[k] = ((C.carry.cumDetBase || {})[k] || 0) + n(f["b" + k]); });
-    let excl = 0; orders.forEach((o) => { excl += orderTotals(o).excl; });
+    rows.forEach((r) => { const c = catOf(r.name), q = n0(r.qty); if (c === "サンド") sand += q; else if (c === "ドリンク") drink += q; });
+    // 紙幣・硬貨 → 本日銀行入金 / 本日レジ残り金
+    const bankD = {}, restD = {}; let bank = 0, rest = 0;
+    DENOMS.forEach((d) => {
+      const c = n0(f["c" + d]); const keep = Math.min(c, KEEP[d] == null ? 0 : KEEP[d]);
+      if (keep) { restD[d] = keep; rest += keep * d; }
+      if (c - keep) { bankD[d] = c - keep; bank += (c - keep) * d; }
+    });
+    const cash = by.cash || 0;
+    const left = cash + C.prev.rest, right = bank + rest, diff = right - left; // 正=実際の金額が多い
+    const cumBefore = f.zeroBefore ? 0 : C.prev.cum;
+    const cumIncl = cumBefore + bank;
+    const cumDet = {};
+    DENOMS.forEach((d) => { const v = (f.zeroBefore ? 0 : (C.prev.cumDet[d] || 0)) + (bankD[d] || 0); if (v) cumDet[d] = v; });
+    const cumAfter = f.deposited ? 0 : cumIncl;
     let bud = null;
     if (C.bud && C.bud.ok && window.RegBudget) {
-      RegBudget.state.sales = excl; RegBudget.state.staffHours = C.f.staffHours || [];
+      RegBudget.state.sales = excl; RegBudget.state.staffHours = f.staffHours || [];
       const hours = RegBudget.totalLaborHours(), labor = RegBudget.laborCost();
-      const u = RegBudget.unitInfo();
-      bud = { excl, hours, labor, rate: excl > 0 ? labor / excl * 100 : 0, budget: RegBudget.effectiveBudget(), breakdown: RegBudget.budgetBreakdownText(), u, monthBudget: RegBudget.state.monthBudget, wage: RegBudget.state.avgWage, list: RegBudget.cumulativeStaffList() };
+      bud = { excl, hours, labor, rate: excl > 0 ? labor / excl * 100 : 0, budget: RegBudget.effectiveBudget(), breakdown: RegBudget.budgetBreakdownText(), u: RegBudget.unitInfo(), monthBudget: RegBudget.state.monthBudget, wage: RegBudget.state.avgWage, list: RegBudget.cumulativeStaffList() };
     }
-    return { orders, sales, excl, bud, profit, prod, sand, drink, bank, rest, bar, cashSales, diff, cumBank, cumDet, avgServe: servCnt ? servSum / servCnt : null, over20, servCnt };
+    return { orders, sales, excl, profit, by, cash, autoRows, rows, sand, drink, bankD, restD, bank, rest, left, right, diff, cumBefore, cumIncl, cumDet, cumAfter,
+      avgServe: servCnt ? servSum / servCnt : null, over20, bud, bar: n0(f.bar) };
   }
+  const detLines = (m) => { const k = DENOMS.filter((d) => m[d]); return k.length ? k.map((d) => `${DNAME[d]} ${m[d]}枚`).join("、") : "なし"; };
+  const isDepositDay = () => { const w = dinfo(C.date).dow; return w === 1 || w === 5; };
 
+  // ---------- 報告文(LINE) ----------
   function reportText(r) {
-    const di = dateInfo(C.date), f = C.f;
-    const ratio = r.drink ? (r.sand / r.drink * 100).toFixed(1) : "-";
-    const lines = [];
-    lines.push(`${di.m}/${di.d}(${di.w}) 売上報告`, `担当:${f.staff || ""}`, "");
-    lines.push(`総売上 ${yen(r.sales)}`, `粗利総額 ${yen(Math.round(r.profit))}`, "");
-    lines.push(`昨日レジ残り金 ${yen(C.carry.prevRest)}`, "");
-    lines.push(`本日銀行入金 ${yen(r.bank)}`);
-    BANK.forEach((k) => { if (n(f["b" + k])) lines.push(`${k === 10000 ? "1万円札" : k + "円札"} ${n(f["b" + k])}枚`); });
-    lines.push("", `本日レジ残り金合計 ${yen(r.rest)}`);
-    REST.forEach((k) => lines.push(`${k}円${k >= 1000 ? "札" : "玉"} ${n(f["r" + k])}${k >= 1000 ? "枚" : "枚"}`));
-    lines.push("", `100円棒銀 残り本数 ${r.bar}本`, "", `レジ金差異 ${yen(r.diff)}`, "");
-    lines.push(`累計銀行入金 ${yen(r.cumBank)}`);
-    BANK.forEach((k) => lines.push(`${k === 10000 ? "1万円札" : k + "円札"} ${r.cumDet[k]}枚`));
-    lines.push("", "商品点数");
-    Object.keys(r.prod).sort((a, b) => r.prod[b] - r.prod[a]).forEach((k) => lines.push(`${k} ${r.prod[k]}個`));
-    lines.push("", `ドリンク比率 = サンド系${r.sand}個 / ドリンク系${r.drink}個 = ${ratio}%`);
-    if (r.avgServe != null) lines.push("", `平均提供時間 ${r.avgServe.toFixed(1)}分`);
+    const di = dinfo(C.date), f = C.f;
+    const ratio = r.sand ? (r.drink / r.sand * 100).toFixed(1) : "-";
+    const L = [];
+    L.push(`${di.m}/${di.d}(${di.w}) 売上報告`, `担当:${f.staff || ""}`, "");
+    L.push(`総売上 ${yen(r.sales)}`, `粗利総額 ${yen(Math.round(r.profit))}`, "");
+    L.push(`昨日レジ残り金 ${yen(C.prev.rest)}`, "");
+    L.push(`本日銀行入金 ${yen(r.bank)}`); DENOMS.filter((d) => r.bankD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.bankD[d]}枚`));
+    L.push("", `本日レジ残り金合計 ${yen(r.rest)}`); DENOMS.filter((d) => r.restD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.restD[d]}枚`));
+    L.push("", `100円棒銀 残り本数 ${r.bar}本`, "", `レジ金差異 ${yen(r.diff)}`, "");
+    L.push(`累計銀行入金 ${yen(r.cumIncl)}`); DENOMS.filter((d) => r.cumDet[d]).forEach((d) => L.push(`${DNAME[d]} ${r.cumDet[d]}枚`));
+    L.push("", "商品点数"); r.rows.forEach((x) => { if (n0(x.qty)) L.push(`${x.name} ${n0(x.qty)}個`); });
+    L.push("", `ドリンク比率 = サンド系${r.sand}個 / ドリンク系${r.drink}個 = ${ratio}%`);
+    if (r.avgServe != null) L.push("", `平均提供時間 ${r.avgServe.toFixed(1)}分`);
     if (r.bud) {
       const b = r.bud;
-      lines.push("", "クローズ定時報告致します。", `売上（税抜）：${n2(b.excl)}`);
-      lines.push(`予算：${n2(b.budget)}（${b.breakdown}）`, `予算達成率：${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%`);
-      lines.push(`人件費：${n2(b.labor)}`, `労働時間：${r2(b.hours)}時間`);
-      if (b.list.length) { lines.push("【出勤者】"); b.list.forEach((x) => lines.push(`${x.name}：${r2(x.hours)}時間`)); }
-      lines.push(`人件費率：${b.rate.toFixed(1)}%`);
+      L.push("", "クローズ定時報告致します。", `売上（税抜）：${n2(b.excl)}`, `予算：${n2(b.budget)}（${b.breakdown}）`, `予算達成率：${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%`);
+      L.push(`人件費：${n2(b.labor)}`, `労働時間：${r2(b.hours)}時間`);
+      if (b.list.length) { L.push("【出勤者】"); b.list.forEach((x) => L.push(`${x.name}：${r2(x.hours)}時間`)); }
+      L.push(`人件費率：${b.rate.toFixed(1)}%`);
     }
-    lines.push(`事前断り無し20分オーバー　${f.over20Manual != null && f.over20Manual !== "" ? f.over20Manual : r.over20}件`, `累計呼び込み回数(77db以上)　${f.callOut || 0}回`, "欠品商品");
-    if (f.soldout) lines.push(f.soldout);
-    if (f.note) lines.push("", f.note);
-    return lines.join("\n");
+    L.push(`事前断り無し20分オーバー　${f.over20Manual != null && f.over20Manual !== "" ? f.over20Manual : r.over20}件`, `累計呼び込み回数(77db以上)　${f.callOut || 0}回`, "欠品商品");
+    if (f.soldout && f.soldout.trim()) L.push(f.soldout.trim());
+    if (f.note && f.note.trim()) L.push("", f.note.trim());
+    return L.join("\n");
   }
 
-  window.cfSet = (k, v) => { C.f[k] = v; C.saved = false; refresh(); };
-  window.cfDate = (d) => { loadDay(d); };
-  function refresh() { const r = calc(); const el = document.getElementById("cl-out"); if (el) el.innerHTML = outHtml(r); const b = document.getElementById("cl-bud"); if (b) b.innerHTML = budHtml(r); }
-  function outHtml(r) {
-    return `<div class="sumline"><span>総売上（税込）</span><b>${yen(r.sales)}</b></div>
-      <div class="sumline"><span>粗利総額（税抜売上−原価）</span><b>${yen(Math.round(r.profit))}</b></div>
-      <div class="sumline"><span>現金売上</span><b>${yen(r.cashSales)}</b></div>
-      <div class="sumline"><span>銀行入金 / レジ残り</span><b>${yen(r.bank)} / ${yen(r.rest)}</b></div>
-      <div class="sumline"><span>レジ金差異</span><b style="color:${r.diff === 0 ? "var(--green)" : "var(--red)"}">${yen(r.diff)}</b></div>
-      <div class="sumline"><span>ドリンク比率</span><b>サンド${r.sand} / ドリンク${r.drink}</b></div>
-      <div class="sumline"><span>平均提供時間</span><b>${r.avgServe == null ? "-" : r.avgServe.toFixed(1) + "分"}（20分以上 ${r.over20}件）</b></div>`;
-  }
-  const cnt = (id, label, key) => `<div><label class="field" style="margin-top:6px">${label}</label><input class="inp" type="number" inputmode="numeric" value="${C.f[key] || ""}" oninput="cfSet('${key}',this.value)" placeholder="0" /></div>`;
-
-  window.cfCopy = async () => {
-    const t = reportText(calc());
-    try { await navigator.clipboard.writeText(t); toast("コピーしました。LINEに貼り付けてください", null, 3000); }
-    catch (e) { showModal(`<h3>報告文</h3><textarea class="inp" style="height:300px" readonly>${esc(t)}</textarea><div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`); }
-  };
-  window.cfSave = () => {
-    const r = calc();
-    Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank,
-      cumBank: r.cumBank, cumBankDetail: r.cumDet, diff: r.diff, avgServe: r.avgServe, over20: r.over20, sand: r.sand, drink: r.drink, savedAt: Date.now() });
-    lsSet("reg_lastRest", String(r.rest));
-    if (r.bud && C.bud.ok) {
-      const b = r.bud, u = b.u, ex = C.bud.existing || {};
-      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(C.f.over20Manual != null && C.f.over20Manual !== "" ? C.f.over20Manual : r.over20), callOutCount: String(C.f.callOut || "0"),
-        missingItems: C.f.soldout || "", staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
-      if (b.excl > 0 && b.budget > 0) {
-        rep.final = { sales: Math.round(b.excl), budget: b.budget, hours: Math.round(b.hours * 100) / 100, labor: Math.round(b.labor), plannedHours: u.planned, budgetPlanned: b.budget,
-          budgetActual: Math.round(u.hours * u.budgetUnit), budgetUnit: Math.round(u.budgetUnit), salesUnit: Math.round(u.salesUnit), achievedByAmount: b.excl >= b.budget, achieved: u.ok };
-      } else delete rep.final;
-      rawSet("teijiReport:" + C.date + ":close", rep);
-    }
-    C.saved = true; toast("レジ締めを保存しました（翌日の「昨日レジ残り金」に引き継がれます）", null, 3500); render();
-  };
-
-
-  // ---- GAS(Dataシート)へ直接書き込む(失敗したら端末に残して、つながったら再送) ----
+  // ---------- GAS直書き込み(失敗したら端末に残して再送) ----------
   const RQ = "regRawQueue";
-  function rqGet() { try { return JSON.parse(localStorage.getItem(RQ) || "[]"); } catch (e) { return []; } }
-  function rqSet(a) { try { localStorage.setItem(RQ, JSON.stringify(a)); } catch (e) {} }
+  const rqGet = () => { try { return JSON.parse(localStorage.getItem(RQ) || "[]"); } catch (e) { return []; } };
+  const rqSet = (a) => { try { localStorage.setItem(RQ, JSON.stringify(a)); } catch (e) {} };
   let rqBusy = false;
   async function rqFlush() {
     if (rqBusy || !window.REG_API_URL) return; rqBusy = true;
@@ -177,67 +188,183 @@
   }
   function rawSet(key, value) { const q = rqGet().filter((x) => x.key !== key); q.push({ key, value }); rqSet(q); rqFlush(); }
   setInterval(rqFlush, 20000); window.addEventListener("online", rqFlush);
-  function soldNames() { return state.products.filter((p) => !p.archived && p.soldOutDate === state.today).map((p) => p.name).join("\n"); }
 
-  function budHtml(r) {
+  // ---------- 部品 ----------
+  const chkRow = (key, label) => `<div class="chk ${C.f[key] ? "on" : ""}" onclick="clTog('${key}')"><i>${C.f[key] ? "✓" : ""}</i><span>${label}</span></div>`;
+  const cntRow = (d) => `<div class="cnt"><span class="nm">${DNAME[d]}</span><input class="in" type="number" inputmode="numeric" placeholder="0" value="${C.f["c" + d] || ""}" oninput="clSet('c${d}',this.value)" /><span class="u">枚</span></div>`;
+
+  function sBd(r) {
+    return `<div class="box"><div class="t"><span>🏦 本日銀行入金</span><span>${yen(r.bank)}</span></div><div class="sub">${detLines(r.bankD)}</div></div>
+      <div class="box"><div class="t"><span>💴 本日レジ残り金合計</span><span>${yen(r.rest)}</span></div><div class="sub">${detLines(r.restD)}</div></div>
+      <div class="sub" style="font-weight:800;color:#1f1d1a;margin-top:12px;font-size:14px">袋の確認</div>
+      ${chkRow("bag0", "銀行入金分を袋に入れた")}${chkRow("bag1", "レジ金を別の袋に分けて入れた")}`;
+  }
+  function sDiff(r) {
+    const d = r.diff;
+    return `<div class="sub">現金売上 + 昨日レジ残り金 　=　 銀行入金 + レジ残り金合計</div>
+      <div style="margin-top:6px;font-size:16px;line-height:1.9">${yen(r.cash)} + ${yen(C.prev.rest)} = ${yen(r.left)}<br>${yen(r.bank)} + ${yen(r.rest)} = ${yen(r.right)}</div>
+      <div class="row sep"><b>レジ金差異</b><b class="big ${d === 0 ? "ok" : "ng"}">${yen(d)}</b></div>
+      ${d !== 0 ? `<div class="warn">${d > 0 ? "実際の金額が多い状態です。" : "実際の金額が足りない状態です。"}下の確認項目を全てチェックしてください。</div>
+        <div class="box"><div class="t"><span>差異が出たときの確認</span></div>${DIFF_CHECKS.map((t, i) => chkRow("dc" + i, t)).join("")}</div>` : ""}`;
+  }
+  function sCum(r) {
+    const dep = isDepositDay();
+    return `<h2>累計銀行入金 <span>${dep ? "本日は入金日(月・金)です" : "入金日は月・金です"}</span></h2>
+      <div class="row dash"><span class="lab">本日分を除く累計</span><b class="big" style="font-size:20px">${yen(r.cumBefore)}</b></div>
+      <div class="row sep"><b>本日分を含む累計</b><b class="big">${yen(r.cumIncl)}</b></div>
+      <div class="sub" style="margin:8px 0">▶ 紙幣・硬貨の内訳: ${detLines(r.cumDet)}</div>
+      <button class="btn1" style="${C.f.deposited ? "background:#2F6F4E" : ""}" onclick="clTog('deposited')">${C.f.deposited ? "✓ 銀行入金完了（保存すると累計がリセットされます）" : "銀行入金完了 → 累計をリセット"}</button>
+      <button class="btn2" onclick="clZero()">${C.f.zeroBefore ? "✓ 累計を0から数え直しています（もう一度押すと戻す）" : "累計銀行入金をリセット"}</button>`;
+  }
+  function sRatio(r) {
+    return `<div class="row dash"><span class="lab">サンド系 合計</span><b class="big" style="font-size:20px">${r.sand}個</b></div>
+      <div class="row dash"><span class="lab">ドリンク系 合計</span><b class="big" style="font-size:20px">${r.drink}個</b></div>
+      <div class="row sep"><b>ドリンク比率</b><b class="big">${r.sand ? (r.drink / r.sand * 100).toFixed(1) + "%" : "—"}</b></div>`;
+  }
+  function sProdRows(r) {
+    return r.rows.map((x, i) => `<div class="prow"><input class="in l" style="flex:1" value="${esc(x.name)}" oninput="clProd(${i},'name',this.value)" /><input class="in" style="width:90px" type="number" inputmode="numeric" value="${x.qty}" oninput="clProd(${i},'qty',this.value)" /><span style="color:#777">個</span><button class="x" onclick="clProdDel(${i})">✕</button></div>`).join("")
+      + `<button class="btn3" onclick="clProdAdd()">＋ 商品を追加</button>` + (C.f.prodEdited ? `<div class="sub" style="margin-top:8px"><a href="#" onclick="clProdReset();return false">レジの会計から自動集計し直す</a></div>` : "");
+  }
+  function sSales(r) {
+    return `<div class="row"><span class="lab">現金売上</span><b style="font-size:20px">${yen(r.cash)}</b></div>
+      <div class="row dash"><span class="lab">クレカ売上</span><b style="font-size:18px">${yen(r.by.card || 0)}</b></div>
+      <div class="row dash"><span class="lab">PayPay売上</span><b style="font-size:18px">${yen(r.by.paypay || 0)}</b></div>
+      <div class="row sep"><b>総売上</b><b class="big">${yen(r.sales)}</b></div>
+      <div class="row dash"><span class="lab">粗利総額（税抜売上−原価）</span><b style="font-size:20px">${yen(Math.round(r.profit))}</b></div>
+      <div class="row dash"><span class="lab">会計数 / 平均提供時間</span><b style="font-size:16px">${r.orders.length}件 / ${r.avgServe == null ? "-" : r.avgServe.toFixed(1) + "分"}</b></div>`;
+  }
+  function sBud(r) {
     const b = r.bud;
-    if (!b) return `<div class="note">シフト・予算データを読み込めませんでした（オフラインの可能性があります）。人件費・予算は、通信が戻ってからこの画面を開き直すと表示されます。</div>`;
+    if (!b) return `<div class="sub">シフト・予算データを読み込めませんでした（オフラインの可能性があります）。通信が戻ってからこの画面を開き直すと表示されます。</div>`;
     const ok = b.u && b.u.ok;
-    return `<div class="sumline"><span>人件費（平均時給 ${n2(b.wage)}円 × ${r2(b.hours)}h）</span><b>${yen(b.labor)}</b></div>
-      <div class="sumline"><span>人件費率（税抜売上比）</span><b>${b.rate.toFixed(1)}%</b></div>
-      <div class="sumline"><span>予算（${esc(b.breakdown)}）</span><b>${yen(b.budget)}</b></div>
-      <div class="sumline"><span>予算達成率（税抜売上 ${yen(b.excl)}）</span><b>${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%</b></div>
-      <div class="sumline"><span>予算判定（労働時間あたり）</span><b style="color:${ok ? "var(--green)" : "var(--red)"}">${b.budget > 0 ? (ok ? "達成" : "未達成") : "予算未設定"}</b></div>
-      ${b.monthBudget > 0 ? "" : `<div class="note">この月の月予算が未登録です（シフト管理サイトで登録すると予算が出ます）。</div>`}`;
+    return `<div class="row dash"><span class="lab">人件費（平均時給 ${n2(b.wage)}円 × ${r2(b.hours)}h）</span><b>${yen(b.labor)}</b></div>
+      <div class="row dash"><span class="lab">人件費率（税抜売上比）</span><b>${b.rate.toFixed(1)}%</b></div>
+      <div class="row dash"><span class="lab">予算（${esc(b.breakdown)}）</span><b>${yen(b.budget)}</b></div>
+      <div class="row dash"><span class="lab">予算達成率（税抜売上 ${yen(b.excl)}）</span><b>${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%</b></div>
+      <div class="row dash"><span class="lab">予算判定（労働時間あたり）</span><b class="${ok ? "ok" : "ng"}">${b.budget > 0 ? (ok ? "達成" : "未達成") : "予算未設定"}</b></div>
+      ${b.monthBudget > 0 ? "" : `<div class="sub">この月の月予算が未登録です（シフト管理サイトで登録すると予算が出ます）。</div>`}`;
   }
-  function staffHtml() {
+  function sStaff() {
     const dir = (window.RegBudget && RegBudget.state.staffDirectory) || [];
-    const list = C.f.staffHours || [];
-    return list.map((x, i) => `<div style="display:flex;gap:8px;margin-top:6px"><select class="inp" style="flex:2" onchange="cfStaff(${i},'name',this.value)">
-        <option value=""></option>${dir.map((nm) => `<option ${nm === x.name ? "selected" : ""}>${esc(nm)}</option>`).join("")}${x.name && !dir.includes(x.name) ? `<option selected>${esc(x.name)}</option>` : ""}</select>
-      <input class="inp" style="flex:1" type="number" step="0.25" inputmode="decimal" value="${x.hours === 0 || x.hours ? x.hours : ""}" placeholder="時間" oninput="cfStaff(${i},'hours',this.value)" />
-      <button class="btn" onclick="cfStaffDel(${i})">✕</button></div>`).join("") + `<button class="btn" style="margin-top:8px;width:100%" onclick="cfStaffAdd()">＋ スタッフを追加</button>`;
+    return (C.f.staffHours || []).map((x, i) => `<div class="prow"><select class="in" style="flex:2" onchange="clStaff(${i},'name',this.value)"><option value=""></option>${dir.map((nm) => `<option ${nm === x.name ? "selected" : ""}>${esc(nm)}</option>`).join("")}${x.name && !dir.includes(x.name) ? `<option selected>${esc(x.name)}</option>` : ""}</select>
+      <input class="in" style="flex:1" type="number" step="0.25" inputmode="decimal" placeholder="時間" value="${x.hours === 0 || x.hours ? x.hours : ""}" oninput="clStaff(${i},'hours',this.value)" /><button class="x" onclick="clStaffDel(${i})">✕</button></div>`).join("")
+      + `<button class="btn3" onclick="clStaffAdd()">＋ スタッフを追加</button>`;
   }
-  window.cfStaff = (i, k, v) => { C.f.staffHours[i][k] = v; C.saved = false; refresh(); };
-  window.cfStaffAdd = () => { C.f.staffHours.push({ name: "", hours: "" }); document.getElementById("cl-staff").innerHTML = staffHtml(); };
-  window.cfStaffDel = (i) => { C.f.staffHours.splice(i, 1); document.getElementById("cl-staff").innerHTML = staffHtml(); refresh(); };
-  window.cfWage = (v) => { if (window.RegBudget) { RegBudget.state.avgWage = Number(v) || 0; refresh(); } };
-  window.cfWageSave = () => { if (window.RegBudget) rawSet("avgWageForReport", RegBudget.state.avgWage); };
 
-  window.viewClose = function () {
-    if (C.date === null || (C.date !== state.histDate && C.date !== state.today)) {
-      // 締める日の注文を購読できるよう、日付を合わせる
-      if (C.date === null) { C.date = state.today; setTimeout(() => loadDay(state.today), 0); }
-    }
-    if (!C.loaded) return `<div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">レジ締め</div><span style="width:70px"></span></div><div class="center-wrap note">読み込み中…</div>`;
+  // ---------- 画面更新(入力中のフォームは作り直さない) ----------
+  function refresh() {
     const r = calc();
-    return `
-      <div class="topbar"><button class="pill" onclick="go('board')">‹ 戻る</button><div class="title">レジ締め</div>${syncChips()}</div>
-      <div class="list-wrap">
-        <div class="panel" style="margin-bottom:10px">
-          <div class="grid2"><div><label class="field" style="margin-top:0">日付</label><input class="inp" type="date" value="${C.date}" onchange="state.histDate=this.value;subscribeHist();cfDate(this.value)" /></div>
-            <div><label class="field" style="margin-top:0">担当</label><input class="inp" value="${esc(C.f.staff || "")}" oninput="cfSet('staff',this.value)" /></div></div>
-        </div>
-        <div class="panel" style="margin-bottom:10px"><b>レジの集計（自動）</b><div id="cl-out" style="margin-top:6px">${outHtml(r)}</div>
-          <div class="note" style="margin-top:6px">昨日レジ残り金 ${yen(C.carry.prevRest)}　／　累計銀行入金（月・金でリセット）${yen(r.cumBank)}</div></div>
-        <div class="panel" style="margin-bottom:10px"><b>本日の銀行入金（枚数）</b><div class="grid2" style="grid-template-columns:repeat(3,1fr)">${cnt("", "1万円札", "b10000")}${cnt("", "5千円札", "b5000")}${cnt("", "千円札", "b1000")}</div></div>
-        <div class="panel" style="margin-bottom:10px"><b>本日のレジ残り金（枚数）</b><div class="grid2" style="grid-template-columns:repeat(3,1fr)">${cnt("", "5千円札", "r5000")}${cnt("", "千円札", "r1000")}${cnt("", "500円玉", "r500")}${cnt("", "100円玉", "r100")}${cnt("", "50円玉", "r50")}${cnt("", "100円棒銀(本)", "bar")}</div></div>
-        <div class="panel" style="margin-bottom:10px"><b>人件費・予算（定時報告と同じ計算）</b>
-          <div class="note">労働時間は手入力です。人件費＝平均時給×労働時間の合計で概算します。</div>
-          <label class="field">人件費計算用 平均時給（円）</label>
-          <input class="inp" type="number" inputmode="numeric" value="${C.bud && C.bud.ok ? RegBudget.state.avgWage : ""}" oninput="cfWage(this.value)" onchange="cfWageSave()" />
-          <label class="field">出勤者と労働時間（シフトから自動入力済み。実際に合わせて直してください）</label>
-          <div id="cl-staff">${staffHtml()}</div>
-          <div id="cl-bud" style="margin-top:10px">${budHtml(r)}</div></div>
-        <div class="panel" style="margin-bottom:10px"><label class="field" style="margin-top:0">事前断り無し20分オーバー（件）　※提供時間から自動:${r.over20}件</label>
-          <input class="inp" type="number" inputmode="numeric" value="${C.f.over20Manual != null ? C.f.over20Manual : r.over20}" oninput="cfSet('over20Manual',this.value)" />
-          <label class="field">累計呼び込み回数(77db以上)</label><input class="inp" type="number" inputmode="numeric" value="${C.f.callOut || ""}" placeholder="0" oninput="cfSet('callOut',this.value)" /></div>
-        <div class="panel" style="margin-bottom:10px"><label class="field" style="margin-top:0">欠品商品・特記事項（売切設定中: ${esc(soldNames() || "なし")}）</label><input class="inp" value="${esc(C.f.soldout || "")}" placeholder="売切" oninput="cfSet('soldout',this.value)" />
-          <textarea class="inp" style="height:70px;margin-top:8px" placeholder="メモ" oninput="cfSet('note',this.value)">${esc(C.f.note || "")}</textarea></div>
-        <div class="row-btns" style="margin-bottom:30px"><button class="btn pri" onclick="cfSave()">${C.saved ? "✓ 保存済み（再保存）" : "レジ締めを保存"}</button><button class="btn" style="flex:1" onclick="cfCopy()">LINE用の文面をコピー</button></div>
-      </div>`;
+    const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
+    set("s-sales", sSales(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r));
+    const a = $c("tb"), b = $c("tr"); if (a) a.textContent = yen(r.bank); if (b) b.textContent = yen(r.rest);
+    const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "レジ締めを保存";
+  }
+  window.clRefresh = refresh;
+  window.clSet = (k, v) => { C.f[k] = v; C.saved = false; refresh(); };
+  window.clTog = (k) => { C.f[k] = !C.f[k]; C.saved = false; refresh(); };
+  window.clZero = () => { C.f.zeroBefore = !C.f.zeroBefore; C.saved = false; refresh(); };
+  window.clDate = (d) => { if (!d) return; state.histDate = d; subscribeHist(); loadDay(d); };
+  function ensureProd() { if (!C.f.prodEdited) { C.f.prod = calc().autoRows.map((x) => ({ ...x })); C.f.prodEdited = true; } }
+  window.clProd = (i, k, v) => { ensureProd(); C.f.prod[i][k] = v; C.saved = false; refresh(); };
+  window.clProdDel = (i) => { ensureProd(); C.f.prod.splice(i, 1); C.saved = false; $c("s-prodrows").innerHTML = sProdRows(calc()); refresh(); };
+  window.clProdAdd = () => { ensureProd(); C.f.prod.push({ name: "", qty: 1 }); C.saved = false; $c("s-prodrows").innerHTML = sProdRows(calc()); refresh(); };
+  window.clProdReset = () => { C.f.prodEdited = false; C.f.prod = null; $c("s-prodrows").innerHTML = sProdRows(calc()); refresh(); };
+  window.clStaff = (i, k, v) => { C.f.staffHours[i][k] = v; C.saved = false; refresh(); };
+  window.clStaffAdd = () => { C.f.staffHours.push({ name: "", hours: "" }); $c("s-staff").innerHTML = sStaff(); };
+  window.clStaffDel = (i) => { C.f.staffHours.splice(i, 1); $c("s-staff").innerHTML = sStaff(); refresh(); };
+  window.clWage = (v) => { if (window.RegBudget) { RegBudget.state.avgWage = Number(v) || 0; refresh(); } };
+  window.clWageSave = () => { if (window.RegBudget) rawSet("avgWageForReport", RegBudget.state.avgWage); };
+  window.clPrevRest = (v) => { C.prev.rest = n0(v); C.saved = false; refresh(); };
+
+  window.clCopy = async () => {
+    const t = reportText(calc());
+    try { await navigator.clipboard.writeText(t); toast("コピーしました。LINEに貼り付けてください", null, 3000); }
+    catch (e) { showModal(`<h3>報告文</h3><textarea class="inp" style="height:320px" readonly>${esc(t)}</textarea><div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`); }
   };
-  // 日付を切り替えたら、その日の会計を購読
-  const _orig = window.go;
-  window.go = function (v) { if (v === "close") { C.date = null; C.loaded = false; state.histDate = state.today; subscribeHist(); } _orig(v); };
+  window.clSave = () => {
+    const r = calc();
+    if (r.diff !== 0 && !DIFF_CHECKS.every((_, i) => C.f["dc" + i])) { toast("レジ金差異があります。確認項目を全てチェックしてください", null, 4000, true); return; }
+    Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, cashSales: r.cash, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank, diff: r.diff,
+      cumBefore: r.cumBefore, cumIncl: r.cumIncl, cumAfter: r.cumAfter, cumAfterDetail: C.f.deposited ? {} : r.cumDet, avgServe: r.avgServe, sand: r.sand, drink: r.drink, savedAt: Date.now() });
+    lsSet("reg_lastRest", String(r.rest));
+    if (r.bud && C.bud.ok) {
+      const b = r.bud, u = b.u, ex = C.bud.existing || {};
+      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(C.f.over20Manual != null && C.f.over20Manual !== "" ? C.f.over20Manual : r.over20), callOutCount: String(C.f.callOut || "0"),
+        missingItems: C.f.soldout || "", staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
+      if (b.excl > 0 && b.budget > 0) {
+        rep.final = { sales: Math.round(b.excl), budget: b.budget, hours: r2(b.hours), labor: Math.round(b.labor), plannedHours: u.planned, budgetPlanned: b.budget, budgetActual: Math.round(u.hours * u.budgetUnit),
+          budgetUnit: Math.round(u.budgetUnit), salesUnit: Math.round(u.salesUnit), achievedByAmount: b.excl >= b.budget, achieved: u.ok };
+      } else delete rep.final;
+      rawSet("teijiReport:" + C.date + ":close", rep);
+    }
+    C.saved = true; refresh(); toast("レジ締めを保存しました（翌日の「昨日レジ残り金」・累計に引き継がれます）", null, 3500);
+  };
+
+  // スプレッドシート貼り付け用
+  window.clSheet = () => {
+    const to = C.date, from = shiftDate(to, -6);
+    showModal(`<h3>スプレッドシート貼り付け用</h3><p class="note">日付範囲を選んでコピーし、スプレッドシートに貼り付けます（過去30日以内・保存済みの日だけ）。</p>
+      <div class="grid2"><div><label class="field">開始</label><input class="inp" id="sh_from" type="date" value="${from}" /></div><div><label class="field">終了</label><input class="inp" id="sh_to" type="date" value="${to}" /></div></div>
+      <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">閉じる</button><button class="btn pri" onclick="clSheetGo()">コピーする</button></div><div id="sh_out"></div>`);
+  };
+  window.clSheetGo = async () => {
+    let a = $c("sh_from").value; const b = $c("sh_to").value; if (!a || !b || a > b) return;
+    const lim = shiftDate(ymd(), -30); if (a < lim) a = lim;
+    const lines = []; let d = a, guard = 0;
+    while (d <= b && guard++ < 40) {
+      const c = await Store.getDoc("closings", d);
+      if (c) { const di = dinfo(d); lines.push([`${di.m}/${di.d}(${di.w})`, c.sales || 0, c.cashSales || 0, c.profit || 0, c.bankToday || 0, c.restTotal || 0, c.diff || 0, c.cumIncl || 0].join("\t")); }
+      d = shiftDate(d, 1);
+    }
+    const t = lines.join("\n");
+    $c("sh_out").innerHTML = `<p class="note" style="margin-top:10px">${lines.length}日分（日付・総売上・現金売上・粗利総額・銀行入金・レジ残り金・レジ金差異・累計銀行入金）</p><textarea class="inp" style="height:160px" readonly>${esc(t)}</textarea>`;
+    try { await navigator.clipboard.writeText(t); toast("コピーしました", null, 2000); } catch (e) {}
+  };
+
+  // ---------- 画面 ----------
+  window.viewClose = function () {
+    if (C.date === null) { C.date = state.today; setTimeout(() => loadDay(state.today), 0); }
+    if (!C.loaded) return `<div class="cl"><div class="cl-in"><button class="back" onclick="go('board')">‹ 戻る</button><p class="sub" style="padding:30px 0">読み込み中…</p></div></div>`;
+    const r = calc(), di = dinfo(C.date), f = C.f;
+    return `<div class="cl"><div class="cl-in">
+      <button class="back" onclick="go('board')">‹ レジに戻る</button>
+      <div class="hd"><small>DAILY CASH REPORT</small><label class="badge">${di.m}/${di.d}(${di.w})<input type="date" value="${C.date}" onchange="clDate(this.value)" style="position:absolute;inset:0;opacity:0;width:100%;height:100%" /></label></div>
+      <h1>売上報告</h1>
+      <div class="sub" style="margin:-4px 0 10px">日付のバッジをタップすると、別の日の締めを開けます。${state.today !== C.date ? "（過去の日を表示中）" : ""}</div>
+      <div class="card"><h2>担当者</h2><input class="in l" placeholder="氏名を入力" value="${esc(f.staff || "")}" oninput="clSet('staff',this.value)" /></div>
+      <div class="card"><h2>売上 <span>レジの会計から自動集計</span></h2><div id="s-sales">${sSales(r)}</div></div>
+      <div class="card"><h2>スプレッドシート貼り付け用 <span>日付範囲を選んでコピー(過去30日以内)</span></h2><button class="btn4" onclick="clSheet()">開く</button></div>
+      <div class="card"><h2>レジ残り金</h2><div class="row"><span class="lab">昨日レジ残り金</span><span style="width:55%"><input class="in" type="number" inputmode="numeric" value="${C.prev.rest}" oninput="clPrevRest(this.value)" /></span></div>
+        <div class="sub">前回保存時のレジ残り金が自動で入っています。違う場合は修正してください。</div></div>
+      <div class="card"><h2>本日の紙幣・硬貨枚数</h2>${DENOMS.map(cntRow).join("")}
+        <div class="row dash"><span class="lab">本日銀行入金</span><b class="big" id="tb">${yen(r.bank)}</b></div><div class="row dash"><span class="lab">本日レジ残り金合計</span><b class="big" id="tr">${yen(r.rest)}</b></div>
+        <div class="sub">5千円札5枚・千円札25枚・500円玉20枚・100円玉・50円玉はレジ金として残り、それ以外は銀行入金（売上封筒金）に入ります。</div></div>
+      <div class="card"><h2>本日の銀行入金・レジ残り金 内訳</h2><div id="s-bd">${sBd(r)}</div></div>
+      <div class="card"><h2>両替指示 <span>棒銀の残り本数を入力</span></h2><div class="row"><span class="lab">100円棒銀 残り本数</span><span style="width:50%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.bar || ""}" oninput="clSet('bar',this.value)" /></span></div></div>
+      <div class="card"><h2>レジ金差異</h2><div id="s-diff">${sDiff(r)}</div></div>
+      <div class="card" id="s-cum">${sCum(r)}</div>
+      <div class="card"><h2>商品点数 <span>レジの会計から自動集計（直せます）</span></h2><div id="s-prodrows">${sProdRows(r)}</div></div>
+      <div class="card"><h2>ドリンク比率 <span>サンドメニューに対するドリンクの割合</span></h2><div id="s-ratio">${sRatio(r)}</div></div>
+      <div class="card"><h2>人件費・予算 <span>定時報告と同じ計算</span></h2>
+        <div class="sub">労働時間は手入力です。人件費＝平均時給×労働時間の合計で概算します。</div>
+        <div class="row"><span class="lab">人件費計算用 平均時給（円）</span><span style="width:40%"><input class="in" type="number" inputmode="numeric" value="${C.bud && C.bud.ok ? RegBudget.state.avgWage : ""}" oninput="clWage(this.value)" onchange="clWageSave()" /></span></div>
+        <div class="sub" style="margin-bottom:4px">出勤者と労働時間（確定シフトから自動入力済み。実際に合わせて直してください）</div>
+        <div id="s-staff">${sStaff()}</div><div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
+      <div class="card"><h2>報告項目</h2>
+        <div class="row"><span class="lab">事前断り無し20分オーバー（件）<br><span class="sub">提供時間から自動: ${r.over20}件</span></span><span style="width:35%"><input class="in" type="number" inputmode="numeric" value="${f.over20Manual != null ? f.over20Manual : r.over20}" oninput="clSet('over20Manual',this.value)" /></span></div>
+        <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)</span><span style="width:35%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.callOut || ""}" oninput="clSet('callOut',this.value)" /></span></div>
+        <div class="sub" style="margin-top:8px">欠品商品（売切に設定中: ${esc(soldNames() || "なし")}）／特記事項</div>
+        <textarea class="in l" style="height:80px;margin-top:6px" oninput="clSet('soldout',this.value)">${esc(f.soldout || "")}</textarea>
+        <textarea class="in l" style="height:60px;margin-top:8px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
+      <button class="btn1" id="s-save" style="font-size:18px;padding:18px" onclick="clSave()">${C.saved ? "✓ 保存済み（もう一度保存する）" : "レジ締めを保存"}</button>
+      <button class="btn4" style="margin-top:10px;padding:16px;font-size:16px" onclick="clCopy()">LINE報告用の文面をコピー</button>
+      <div style="height:30px"></div>
+    </div></div>`;
+  };
+
+  // 画面を開く時に、その日の会計を購読
+  const _go = window.go;
+  window.go = function (v) { if (v === "close") { C.date = null; C.loaded = false; state.histDate = state.today; subscribeHist(); } _go(v); };
+  // 他の端末の会計が届いたら、レジ締めの集計も更新(入力中は触らない)
+  setInterval(() => { if (state.view === "close" && C.loaded && !(document.activeElement && document.activeElement.matches("input,textarea,select"))) refresh(); }, 4000);
 })();
