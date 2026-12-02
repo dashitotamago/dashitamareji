@@ -591,7 +591,7 @@ function viewItems() {
   const lines = d.items.map((i, ix) => `<div class="line"><div class="nm">${esc(i.name)}</div>
       <button class="qb" onclick="chgQty(${ix},-1)">−</button><div class="qn">${i.qty}</div><button class="qb" onclick="chgQty(${ix},1)">＋</button>
       <div class="pr">${yen(i.unitIncl * i.qty)}</div>
-      <div class="tk ${i.to > 0 ? "on" : ""}">🥡 持ち帰り <button class="qb" onclick="chgTo(${ix},-1)">−</button><b>${i.to || 0}</b><button class="qb" onclick="chgTo(${ix},1)">＋</button>${i.to ? `<span>（店内 ${i.qty - i.to}）</span>` : ""}</div></div>`).join("");
+      ${!canTake(i.name) ? "" : `<div class="tk ${i.to > 0 ? "on" : ""}">🥡 持ち帰り <button class="qb" onclick="chgTo(${ix},-1)">−</button><b>${i.to || 0}</b><button class="qb" onclick="chgTo(${ix},1)">＋</button>${i.to ? `<span>（店内 ${i.qty - i.to}）</span>` : ""}</div>`}</div>`).join("");
   const qty = d.items.reduce((a, i) => a + i.qty, 0);
   return `
     <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">注文入力</div>${syncChips()}</div>
@@ -599,7 +599,7 @@ function viewItems() {
       <div class="left">
         <div class="lh"><b>客数</b>${[1, 2, 3, 4].map((n) => `<button class="gbtn ${d.guests === n ? "on" : ""}" onclick="state.draft.guests=${n};render()">${n}</button>`).join("")}
           <button class="gbtn ${d.guests > 4 ? "on" : ""}" onclick="changeGuests()">${d.guests > 4 ? d.guests + "名" : "任意"}</button>
-          <button class="tkall ${d.items.length && d.items.every((i) => i.to === i.qty) ? "on" : ""}" onclick="toggleAllTo()">🥡 全部持ち帰り</button></div>
+          <button class="tkall ${d.items.some((i) => canTake(i.name)) && d.items.filter((i) => canTake(i.name)).every((i) => i.to === i.qty) ? "on" : ""}" onclick="toggleAllTo()">🥡 全部持ち帰り</button></div>
         <div class="lines">${lines || `<div class="note" style="padding:18px">右の商品をタップすると追加されます。</div>`}</div>
         <div class="lfoot">
           <div class="tot"><span class="note">${qty}点（税込）</span><span class="amt">${yen(draftTotal())}</span></div>
@@ -615,26 +615,30 @@ function changeGuests() {
   const n = Math.floor(Number(v));
   if (n > 0 && n < 100) { state.draft.guests = n; render(); }
 }
+function canTake(name) {
+  const kind = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "ドリンク" ? "drink" : ""; });
+  return kind(name) !== "drink";
+}
 function toggleAllTo() {
-  const its = state.draft.items; if (!its.length) return;
+  const its = state.draft.items.filter((i) => canTake(i.name)); if (!its.length) return;
   const all = its.every((i) => i.to === i.qty);
   its.forEach((i) => { i.to = all ? 0 : i.qty; }); state.draft.allTo = !all; render();
 }
 function chgTo(ix, dlt) {
-  const it = state.draft.items[ix]; it.to = Math.max(0, Math.min(it.qty, (it.to || 0) + dlt)); state.draft.allTo = false; render();
+  const it = state.draft.items[ix]; if (!canTake(it.name)) return; it.to = Math.max(0, Math.min(it.qty, (it.to || 0) + dlt)); state.draft.allTo = false; render();
 }
 function addItem(pid) {
   const p = state.products.find((x) => x.id === pid);
   if (!p || isSold(p)) return;
   const ex = state.draft.items.find((i) => i.pid === pid);
   const all = !!state.draft.allTo;
-  if (ex) { ex.qty++; if (all) ex.to = ex.qty; }
-  else state.draft.items.push({ pid, name: p.name, qty: 1, to: all ? 1 : 0, unitIncl: Number(p.priceIncl) || 0, taxRate: Number(p.taxRate) || 0, cost: Number(p.cost) || 0 });
+  if (ex) { ex.qty++; if (all && canTake(ex.name)) ex.to = ex.qty; }
+  else state.draft.items.push({ pid, name: p.name, qty: 1, to: all && canTake(p.name) ? 1 : 0, unitIncl: Number(p.priceIncl) || 0, taxRate: Number(p.taxRate) || 0, cost: Number(p.cost) || 0 });
   render();
 }
 function chgQty(ix, dlt) {
   const it = state.draft.items[ix]; it.qty += dlt;
-  if (state.draft.allTo) it.to = it.qty; else if ((it.to || 0) > it.qty) it.to = it.qty;
+  if (state.draft.allTo && canTake(it.name)) it.to = it.qty; else if ((it.to || 0) > it.qty) it.to = it.qty;
   if (it.qty <= 0) state.draft.items.splice(ix, 1);
   render();
 }
@@ -695,7 +699,7 @@ function confirmPay() {
   const o = {
     bd: state.today, no: nextNo(), device: state.deviceLetter, guests: d.guests,
     items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, to: i.to || 0, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
-    take: (() => { const q = d.items.reduce((a, i) => a + i.qty, 0), t = d.items.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; })(),
+    take: (() => { const tk = d.items.filter((i) => canTake(i.name)), q = tk.reduce((a, i) => a + i.qty, 0), t = tk.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; })(),
     memo: String(d.memo || "").trim(),
     total: tot, method: p.method, received: p.method === "cash" ? rec : tot, change: p.method === "cash" ? rec - tot : 0,
     paidAt: Date.now(), servedAt: null, voided: false, voidedAt: null, source: "pos",
