@@ -18,7 +18,13 @@
   async function load() { F.st = await gas({ action: "freee", op: "status" }); redraw(); }
   window.fzLoad = load;
   window.fzTax = (m) => { lsSet("reg_taxmode", m); toast(m === "exempt" ? "免税事業者モードにしました（過去分は分析の「再集計」で直ります）" : "課税事業者モードにしました", null, 3000); render(); };
-  window.fzAuth = async () => { const r = await gas({ action: "freee", op: "authUrl" }); if (r.ok) window.open(r.url, "_blank"); else { F.msg = r.error; redraw(); } };
+  window.fzAuth = async () => {
+    let w = null; try { w = window.open("", "_blank"); } catch (e) {}   // ポップアップ禁止を避けるため、先に空のタブを開く
+    const r = await gas({ action: "freee", op: "authUrl" });
+    if (r.ok) { F.authUrl = r.url; if (w) { try { w.location.href = r.url; } catch (e) {} } F.msg = w ? "" : "タブが開けませんでした。下のリンクをタップしてください"; }
+    else { F.msg = r.error; if (w) w.close(); }
+    redraw();
+  };
   window.fzCode = async () => {
     const code = (document.getElementById("fz_code") || {}).value || ""; if (!code.trim()) return;
     F.msg = "連携中…"; redraw();
@@ -57,7 +63,7 @@
     else if (!s.ok) h += `<div class="note" style="color:#c0392b">${esc(s.error || "取得できませんでした")}</div><button class="btn pri" onclick="fzLoad()">もう一度確認</button>`;
     else if (!s.configured) h += `<div class="note">GASのスクリプトプロパティに <b>FREEE_CLIENT_ID</b> と <b>FREEE_CLIENT_SECRET</b> を設定してから、もう一度確認してください。</div><button class="btn pri" onclick="fzLoad()">もう一度確認</button>`;
     else if (!s.authed) h += `<div class="note">① 「freeeで許可する」を押し、freeeで許可 → 表示された認可コードを下に貼り付けます。</div>
-      <div class="row-btns" style="margin-top:8px"><button class="btn pri" onclick="fzAuth()">freeeで許可する</button></div>
+      <div class="row-btns" style="margin-top:8px"><button class="btn pri" onclick="fzAuth()">freeeで許可する</button></div>${F.authUrl ? `<p class="note" style="margin-top:8px"><a href="${esc(F.authUrl)}" target="_blank" rel="noopener" style="font-weight:700;font-size:16px">▶ ここをタップしてfreeeの許可画面を開く</a></p>` : ""}
       <input class="inp" id="fz_code" placeholder="認可コード" style="margin-top:8px" /><button class="btn pri" style="margin-top:8px" onclick="fzCode()">連携する</button>`;
     else {
       const m = F.master;
