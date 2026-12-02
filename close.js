@@ -331,7 +331,7 @@
     const r = calc();
     const miss = missing(r);
     if (miss.length) { toast("保存できません：" + miss.join("、"), null, 4500, true); return; }
-    Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, cashSales: r.cash, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank, diff: r.diff,
+    Store.set("closings", C.date, { date: C.date, form: C.f, sales: r.sales, cashSales: r.cash, by: { cash: Math.round(r.by.cash || 0), card: Math.round(r.by.card || 0), paypay: Math.round(r.by.paypay || 0) }, profit: Math.round(r.profit), restTotal: r.rest, bankToday: r.bank, diff: r.diff,
       excl: Math.round(r.excl), post: null, teijiRep: null, staff: C.f.staff || "", prevRest: C.prev.rest, bar: r.bar, barUsed: r.barUsed, coins: DENOMS.reduce((a, d) => { a[d] = n0(C.f["c" + d]); return a; }, {}), products: r.rows,
       cumBefore: r.cumBefore, cumIncl: r.cumIncl, cumAfter: r.cumAfter, cumAfterDetail: C.f.deposited ? {} : r.cumDet, cumBackup: C.f.deposited ? { cum: r.cumIncl, det: r.cumDet } : null, resetAt: C.f.deposited ? Date.now() : null, lastDate: C.date, avgServe: r.avgServe, sand: r.sand, drink: r.drink, savedAt: Date.now() });
     lsSet("reg_lastRest", String(r.rest));
@@ -381,12 +381,13 @@
       if (!syncCl || syncCl.date !== day || Date.now() - syncAt > 60000) { syncCl = await Store.getDoc("closings", day); syncAt = Date.now(); }
       const cl = syncCl;
       if (!cl || cl.excl == null) return;
-      let incl = 0, excl = 0, profit = 0, cash = 0;
-      state.orders.filter((o) => !o.voided).forEach((o) => { const t = orderTotals(o); incl += t.incl; excl += t.excl; profit += t.excl - t.cost; if (o.method === "cash") cash += t.incl; });
-      const post = { incl: incl - (cl.sales || 0), excl: excl - (cl.excl || 0), profit: Math.round(profit - (cl.profit || 0)), cash: cash - (cl.cashSales || 0) };
-      const old = cl.post || { incl: 0, excl: 0, profit: 0, cash: 0 };
-      if (post.incl === old.incl && post.excl === old.excl && post.cash === old.cash && post.profit === old.profit) return;
-      const val = (post.incl || post.excl || post.cash || post.profit) ? post : null;
+      let incl = 0, excl = 0, profit = 0, cash = 0; const mb = { cash: 0, card: 0, paypay: 0 };
+      state.orders.filter((o) => !o.voided).forEach((o) => { const t = orderTotals(o); incl += t.incl; excl += t.excl; profit += t.excl - t.cost; if (o.method === "cash") cash += t.incl; mb[o.method] = (mb[o.method] || 0) + t.incl; });
+      const cb = cl.by || { cash: cl.cashSales || 0, card: 0, paypay: 0 };
+      const post = { incl: incl - (cl.sales || 0), excl: excl - (cl.excl || 0), profit: Math.round(profit - (cl.profit || 0)), cash: cash - (cl.cashSales || 0), card: (mb.card || 0) - (cb.card || 0), paypay: (mb.paypay || 0) - (cb.paypay || 0) };
+      const old = cl.post || { incl: 0, excl: 0, profit: 0, cash: 0, card: 0, paypay: 0 };
+      if (post.incl === old.incl && post.excl === old.excl && post.cash === old.cash && post.profit === old.profit && (post.card || 0) === (old.card || 0) && (post.paypay || 0) === (old.paypay || 0)) return;
+      const val = (post.incl || post.excl || post.cash || post.profit || post.card || post.paypay) ? post : null;
       Store.patch("closings", day, { post: val });
       syncCl = { ...cl, post: val };
       // シフト管理アプリの予算達成判定に使う報告も、当日の売上(税抜)に直す
