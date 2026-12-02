@@ -87,6 +87,21 @@ button { font-family: inherit; cursor: pointer; }
 .line { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #eee; }
 .line .nm { flex: 1; font-size: 16px; font-weight: 600; }
 .line .pr { font-size: 14px; color: var(--muted); min-width: 64px; text-align: right; }
+.line { flex-wrap: wrap; }
+.line .tk { flex: 0 0 100%; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #888; margin-top: -2px; }
+.line .tk.on { color: #c2580a; font-weight: 800; }
+.line .tk .qb { width: 28px; height: 28px; font-size: 16px; border-radius: 14px; }
+.tkall { margin-left: auto; border: 1px solid #f0b27a; background: #fff; color: #c2580a; border-radius: 18px; padding: 8px 14px; font-weight: 800; font-size: 14px; }
+.tkall.on { background: #f08c1a; color: #fff; border-color: #f08c1a; }
+.ocard.tk-all { border: 2px solid #f08c1a; } .ocard.tk-all .oh { background: #ffe3c2; }
+.ocard.tk-part { border: 2px solid #f6c76b; } .ocard.tk-part .oh { background: #fff2cf; }
+.ocard .tkb { display: inline-block; background: #f08c1a; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 800; margin-left: 6px; }
+.ocard .tkb.part { background: #e0a21b; }
+.ocard .it.tk .nm2 { color: #c2580a; }
+.ocard .it .tq { display: block; font-size: 12px; color: #c2580a; font-weight: 800; }
+.ocard .memo { margin: 0 8px 4px; padding: 5px 8px; background: #fffbe6; border: 1px solid #f1e3a0; border-radius: 6px; font-size: 13px; }
+.memo-in { width: 100%; border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin-top: 10px; font-family: inherit; }
+.line .nm { min-width: 0; }
 .qb { width: 36px; height: 36px; border-radius: 18px; border: 1px solid var(--line); background: #fff; font-size: 20px; font-weight: 700; }
 .qn { min-width: 26px; text-align: center; font-weight: 800; font-size: 17px; }
 .lfoot { border-top: 1px solid var(--line); padding: 10px 12px; }
@@ -480,10 +495,12 @@ function viewBoard() {
   const now = Date.now();
   const cards = pend.map((o) => {
     const el = Math.floor((now - o.paidAt) / 60000);
-    return `<div class="ocard ${el >= 20 ? "late" : ""}">
-      <div class="oh"><div class="no">${esc(o.no)} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
+    const tk = o.take === "all" ? "tk-all" : o.take === "part" ? "tk-part" : "";
+    return `<div class="ocard ${tk} ${el >= 20 ? "late" : ""}">
+      <div class="oh"><div class="no">${esc(o.no)}${tk ? (o.take === "all" ? '<span class="tkb">🥡 持ち帰り</span>' : '<span class="tkb part">🥡 一部</span>') : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
         <div class="meta"><span>${hm(o.paidAt)} ／ ${o.guests}名</span><span>${el}分</span></div></div>
-      <div class="items">${(o.items || []).map((it) => `<div class="it"><span>${esc(it.name)}</span><span class="q">×${it.qty}</span></div>`).join("")}</div>
+      <div class="items">${(o.items || []).map((it) => `<div class="it ${it.to ? "tk" : ""}"><span class="nm2">${esc(it.name)}${o.take === "part" && it.to ? `<span class="tq">🥡 持ち帰り ${it.to}${it.to < it.qty ? "／店内 " + (it.qty - it.to) : ""}</span>` : ""}</span><span class="q">×${it.qty}</span></div>`).join("")}</div>
+      ${o.memo ? `<div class="memo">📝 ${esc(o.memo)}</div>` : ""}
       <button class="served" onclick="serve('${o.id}')">提供済</button>
     </div>`;
   }).join("");
@@ -522,7 +539,7 @@ function openServedList() {
   const done = state.orders.filter((o) => !o.voided && o.servedAt).sort((a, b) => b.servedAt - a.servedAt).slice(0, 30);
   showModal(`<h3>提供済（直近）</h3><p class="note">間違えて押した時は「戻す」で提供前に戻せます。</p>
     ${done.map((o) => `<div class="hrow"><div class="main"><div class="t1">${esc(o.no)} <span class="tag s">${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span></div>
-      <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
+      <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty + (i.to ? "(持帰" + i.to + ")" : "")).join(" / ")}${o.memo ? " 📝" + esc(o.memo) : ""}</div></div>
       <button class="btn" onclick="Store.patch('orders','${o.id}',{servedAt:null});closeModal()">戻す</button></div>`).join("") || `<p class="note">まだありません。</p>`}
     <div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`);
 }
@@ -573,14 +590,16 @@ function viewItems() {
   if (!prods.length) tiles = `<div class="note" style="grid-column:1/-1;padding:20px">商品がまだ登録されていません。ボード画面の「商品」から登録してください。</div>`;
   const lines = d.items.map((i, ix) => `<div class="line"><div class="nm">${esc(i.name)}</div>
       <button class="qb" onclick="chgQty(${ix},-1)">−</button><div class="qn">${i.qty}</div><button class="qb" onclick="chgQty(${ix},1)">＋</button>
-      <div class="pr">${yen(i.unitIncl * i.qty)}</div></div>`).join("");
+      <div class="pr">${yen(i.unitIncl * i.qty)}</div>
+      <div class="tk ${i.to > 0 ? "on" : ""}">🥡 持ち帰り <button class="qb" onclick="chgTo(${ix},-1)">−</button><b>${i.to || 0}</b><button class="qb" onclick="chgTo(${ix},1)">＋</button>${i.to ? `<span>（店内 ${i.qty - i.to}）</span>` : ""}</div></div>`).join("");
   const qty = d.items.reduce((a, i) => a + i.qty, 0);
   return `
     <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">注文入力</div>${syncChips()}</div>
     <div class="split">
       <div class="left">
         <div class="lh"><b>客数</b>${[1, 2, 3, 4].map((n) => `<button class="gbtn ${d.guests === n ? "on" : ""}" onclick="state.draft.guests=${n};render()">${n}</button>`).join("")}
-          <button class="gbtn ${d.guests > 4 ? "on" : ""}" onclick="changeGuests()">${d.guests > 4 ? d.guests + "名" : "任意"}</button></div>
+          <button class="gbtn ${d.guests > 4 ? "on" : ""}" onclick="changeGuests()">${d.guests > 4 ? d.guests + "名" : "任意"}</button>
+          <button class="tkall ${d.items.length && d.items.every((i) => i.to === i.qty) ? "on" : ""}" onclick="toggleAllTo()">🥡 全部持ち帰り</button></div>
         <div class="lines">${lines || `<div class="note" style="padding:18px">右の商品をタップすると追加されます。</div>`}</div>
         <div class="lfoot">
           <div class="tot"><span class="note">${qty}点（税込）</span><span class="amt">${yen(draftTotal())}</span></div>
@@ -596,16 +615,26 @@ function changeGuests() {
   const n = Math.floor(Number(v));
   if (n > 0 && n < 100) { state.draft.guests = n; render(); }
 }
+function toggleAllTo() {
+  const its = state.draft.items; if (!its.length) return;
+  const all = its.every((i) => i.to === i.qty);
+  its.forEach((i) => { i.to = all ? 0 : i.qty; }); state.draft.allTo = !all; render();
+}
+function chgTo(ix, dlt) {
+  const it = state.draft.items[ix]; it.to = Math.max(0, Math.min(it.qty, (it.to || 0) + dlt)); state.draft.allTo = false; render();
+}
 function addItem(pid) {
   const p = state.products.find((x) => x.id === pid);
   if (!p || isSold(p)) return;
   const ex = state.draft.items.find((i) => i.pid === pid);
-  if (ex) ex.qty++;
-  else state.draft.items.push({ pid, name: p.name, qty: 1, unitIncl: Number(p.priceIncl) || 0, taxRate: Number(p.taxRate) || 0, cost: Number(p.cost) || 0 });
+  const all = !!state.draft.allTo;
+  if (ex) { ex.qty++; if (all) ex.to = ex.qty; }
+  else state.draft.items.push({ pid, name: p.name, qty: 1, to: all ? 1 : 0, unitIncl: Number(p.priceIncl) || 0, taxRate: Number(p.taxRate) || 0, cost: Number(p.cost) || 0 });
   render();
 }
 function chgQty(ix, dlt) {
   const it = state.draft.items[ix]; it.qty += dlt;
+  if (state.draft.allTo) it.to = it.qty; else if ((it.to || 0) > it.qty) it.to = it.qty;
   if (it.qty <= 0) state.draft.items.splice(ix, 1);
   render();
 }
@@ -630,9 +659,10 @@ function viewPay() {
     <div class="topbar"><button class="pill" onclick="go('items')">‹ 戻る</button><div class="title">お会計</div>${syncChips()}</div>
     <div class="pay-wrap">
       <div class="pay-left panel">
-        ${d.items.map((i) => `<div class="sumline"><span>${esc(i.name)} ×${i.qty}</span><span>${yen(i.unitIncl * i.qty)}</span></div>`).join("")}
+        ${d.items.map((i) => `<div class="sumline"><span>${esc(i.name)} ×${i.qty}${i.to ? ` <b style="color:#c2580a;font-size:13px">（🥡持帰${i.to}${i.to < i.qty ? "／店内" + (i.qty - i.to) : ""}）</b>` : ""}</span><span>${yen(i.unitIncl * i.qty)}</span></div>`).join("")}
         <div class="sumline" style="color:var(--muted);font-size:14px"><span>客数</span><span>${d.guests}名</span></div>
         <div class="sumline total"><span>合計</span><span>${yen(tot)}</span></div>
+        <input class="memo-in" id="memo_in" maxlength="60" placeholder="メモ（任意）" value="${esc(d.memo || "")}" oninput="state.draft.memo=this.value" />
       </div>
       <div class="pay-right">
         <div class="methods">${[["card", "クレカ"], ["paypay", "PayPay"], ["cash", "現金"]].map(([k, l]) => `<button class="${p.method === k ? "on" : ""}" onclick="state.pay.method='${k}';state.pay.received='';render()">${l}</button>`).join("")}</div>
@@ -664,7 +694,9 @@ function confirmPay() {
   const id = uid();
   const o = {
     bd: state.today, no: nextNo(), device: state.deviceLetter, guests: d.guests,
-    items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
+    items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, to: i.to || 0, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
+    take: (() => { const q = d.items.reduce((a, i) => a + i.qty, 0), t = d.items.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; })(),
+    memo: String(d.memo || "").trim(),
     total: tot, method: p.method, received: p.method === "cash" ? rec : tot, change: p.method === "cash" ? rec - tot : 0,
     paidAt: Date.now(), servedAt: null, voided: false, voidedAt: null, source: "pos",
   };
