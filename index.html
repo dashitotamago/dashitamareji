@@ -520,6 +520,7 @@ function viewBoard() {
       </div>
     </div>
     ${countBar(pend)}
+    ${window.resBar ? window.resBar() : ""}
     <div class="board">
       <div class="board-side">
         <button class="big-btn" onclick="startOrder()">会計</button>
@@ -617,7 +618,7 @@ function changeGuests() {
 }
 function canTake(name) {
   const kind = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "ドリンク" ? "drink" : ""; });
-  return kind(name) !== "drink";
+  return kind(name) !== "drink" && !/資材|包材/.test(name);
 }
 function toggleAllTo() {
   const its = state.draft.items.filter((i) => canTake(i.name)); if (!its.length) return;
@@ -700,7 +701,7 @@ function confirmPay() {
     bd: state.today, no: nextNo(), device: state.deviceLetter, guests: d.guests,
     items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, to: i.to || 0, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
     take: (() => { const tk = d.items.filter((i) => canTake(i.name)), q = tk.reduce((a, i) => a + i.qty, 0), t = tk.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; })(),
-    memo: String(d.memo || "").trim(),
+    memo: String(d.memo || "").trim(), resId: d.resId || "",
     total: tot, method: p.method, received: p.method === "cash" ? rec : tot, change: p.method === "cash" ? rec - tot : 0,
     paidAt: Date.now(), servedAt: null, voided: false, voidedAt: null, source: "pos",
   };
@@ -855,5 +856,6 @@ function closeModal() { $("modal").innerHTML = ""; }
 <script src="close.js" onerror="void 0"></script>
 <script src="analysis.js" onerror="void 0"></script>
 <script src="freee.js" onerror="void 0"></script>
+<script src="reserve.js" onerror="void 0"></script>
 </body>
 </html>
