@@ -5,12 +5,13 @@
 //  ・会計済みかどうかは、レジの注文に付く予約番号(resId)で判定します(他のタブレットにも反映)
 // =====================================================================
 (function () {
-  const R = { cfg: { url: "", pass: "", on: false }, list: [], ok: null, msg: "", fresh: {}, first: true, busy: false };
+  const YOYAKU_URL = "https://script.google.com/macros/s/AKfycbzkxyY8RxTDBH5wbsJjC6eJI_NFVODsOh_0PVxSj5Jy8GYCpmD8Rj2CP6FzATiQJmtMTA/exec"; // 予約サイトのGAS（埋め込み）
+  const R = { cfg: { url: YOYAKU_URL, pass: "", on: false }, list: [], ok: null, msg: "", fresh: {}, first: true, busy: false };
   const CFG_KEY = "regConfig:reserve";
-  try { const c = JSON.parse(localStorage.getItem("reg_res_cfg") || "null"); if (c) R.cfg = { ...R.cfg, ...c }; } catch (e) {}
+  try { const c = JSON.parse(localStorage.getItem("reg_res_cfg") || "null"); if (c) R.cfg = { ...R.cfg, ...c, url: YOYAKU_URL }; } catch (e) {}
   const apiGet = async (key) => { try { const r = await fetch(window.REG_API_URL + "?action=get&key=" + encodeURIComponent(key)); const j = await r.json(); return j && j.value ? JSON.parse(j.value) : null; } catch (e) { return null; } };
   const apiSet = async (key, v) => { try { await fetch(window.REG_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "set", key, value: JSON.stringify(v) }) }); return true; } catch (e) { return false; } };
-  async function loadCfg() { const c = await apiGet(CFG_KEY); if (c) { R.cfg = { ...R.cfg, ...c }; try { localStorage.setItem("reg_res_cfg", JSON.stringify(R.cfg)); } catch (e) {} } }
+  async function loadCfg() { const c = await apiGet(CFG_KEY); if (c) { R.cfg = { ...R.cfg, ...c, url: YOYAKU_URL }; try { localStorage.setItem("reg_res_cfg", JSON.stringify(R.cfg)); } catch (e) {} } }
 
   // ---------- 音 ----------
   let actx = null;
@@ -172,7 +173,7 @@
   // ---------- 設定画面 ----------
   window.resCfgSave = async () => {
     const g = (id) => (document.getElementById(id) || {}).value || "";
-    R.cfg = { url: g("rs_url").trim(), pass: g("rs_pass").trim(), on: !!(document.getElementById("rs_on") || {}).checked };
+    R.cfg = { url: YOYAKU_URL, pass: g("rs_pass").trim(), on: !!(document.getElementById("rs_on") || {}).checked };
     try { localStorage.setItem("reg_res_cfg", JSON.stringify(R.cfg)); } catch (e) {}
     const ok = await apiSet(CFG_KEY, R.cfg);
     toast(ok ? "予約連携の設定を保存しました（他のタブレットにも反映されます）" : "この端末に保存しました（GASに保存できませんでした）", null, 3500);
@@ -183,7 +184,6 @@
     const base = _vs(), i = base.lastIndexOf("</div></div>");
     const c = R.cfg;
     const panel = `<div class="panel" style="margin-top:12px"><label class="field" style="margin-top:0">予約サイト連携（当日の予約をレジに表示）</label>
-      <label class="field">予約サイトのGASのURL（…/exec で終わるもの）</label><input class="inp" id="rs_url" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" />
       <label class="field">管理画面のパスコード</label><input class="inp" id="rs_pass" type="password" value="${esc(c.pass)}" />
       <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:700"><input type="checkbox" id="rs_on" ${c.on ? "checked" : ""} style="width:22px;height:22px" />予約を取り込む</label>
       <div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="resCfgSave()">保存して接続確認</button><button class="btn" onclick="resTestSound()">🔔 音のテスト</button></div>
