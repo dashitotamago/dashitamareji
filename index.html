@@ -35,6 +35,8 @@ button { font-family: inherit; cursor: pointer; }
 .chip.test { background: #fff3e0; color: #b36200; }
 
 /* ---- 提供前ボード ---- */
+.sandchip { background: #fff3dc; color: #7a4300; border-radius: 20px; padding: 6px 16px; font-weight: 800; font-size: 17px; white-space: nowrap; margin-left: 8px; }
+.sandchip b { font-size: 26px; color: #c46a00; margin-left: 4px; }
 .cntbar { display: flex; gap: 8px; align-items: stretch; padding: 6px 12px; background: #fff; border-bottom: 1px solid var(--line, #ddd); overflow-x: auto; flex-shrink: 0; }
 .cntbar .cb { display: flex; align-items: baseline; gap: 8px; background: #f1f6fb; border-radius: 10px; padding: 6px 14px; white-space: nowrap; }
 .cntbar .cb span { font-size: 14px; color: #555; font-weight: 700; }
@@ -462,6 +464,10 @@ setInterval(() => {
 function go(view) { state.view = view; render(); }
 
 // ---- 提供前ボード ----
+function sandPending(pend) {
+  const kind = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "サンド" ? "sand" : ""; });
+  let n = 0; pend.forEach((o) => (o.items || []).forEach((it) => { if (kind(it.name) === "sand") n += it.qty; })); return n;
+}
 function countBar(pend) {
   const kind = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "サンド" ? "sand" : ""; });
   let sand = 0; const by = {};
@@ -484,6 +490,7 @@ function viewBoard() {
   return `
     <div class="topbar">
       <b style="font-size:18px">🍳 提供前</b><span class="chip">${esc(state.deviceLetter)}</span>
+      <span class="sandchip">🥪 サンド <b>${sandPending(pend)}</b></span>
       <div style="flex:1"></div>
       ${syncChips()}
       <div class="nav">
