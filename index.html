@@ -478,7 +478,7 @@ setInterval(() => {
 
 function go(view) { if (view !== "settings") { state.setOK = false; state.pin = ""; } state.view = view; render(); }
 // ---- 設定のパスワード ----
-const SET_PIN_HASH = "408a5ee676694af19215cb22b2cd871e39c693f907933583ece00eda8d73ee16";
+const SET_PIN_HASH = "48a85e327b158440fc52b0604058d7c6200759fd90244a1b1692fc6834bbe419";
 async function sha256hex(t) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return Array.from(new Uint8Array(b)).map((x) => x.toString(16).padStart(2, "0")).join(""); }
 function viewLock() {
   const p = state.pin || "";
@@ -499,7 +499,7 @@ async function pinKey(k) {
   state.pin = p; render();
   if (p.length >= 4) {
     let ok = false;
-    try { ok = (await sha256hex(p)) === SET_PIN_HASH; } catch (e) { ok = p === "0310"; }
+    try { ok = (await sha256hex(p)) === SET_PIN_HASH; } catch (e) { ok = p === "0528"; }
     if (ok) { state.setOK = true; state.pin = ""; render(); }
     else if (p.length >= 8 || p.length === 4) { setTimeout(() => { if (state.pin === p && !state.setOK) { state.pinBad = p.length >= 4; if (p.length >= 4) { state.pin = ""; } render(); } }, 250); }
   }
