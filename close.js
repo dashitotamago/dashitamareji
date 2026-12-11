@@ -96,6 +96,13 @@
         if (C.f.callOut == null && r.existingClose && r.existingClose.callOutCount != null) C.f.callOut = String(r.existingClose.callOutCount);
       }
     } catch (e) { C.bud = { ok: false }; }
+    // 声出し(呼び込み)の記録(マイクで計測)から、その日の呼び込み回数を入れる。保存済みの値があればそれを優先(「記録から入れ直す」で更新できる)
+    try {
+      if (window.Callout) {
+        C.callLog = await Callout.countUntil(d, "");
+        if (C.f.callOut == null && C.callLog > 0) C.f.callOut = String(C.callLog);
+      }
+    } catch (e) { C.callLog = null; }
     if (!Array.isArray(C.f.staffHours)) C.f.staffHours = [];
     if (C.f.soldout == null) C.f.soldout = (d === state.today ? "" : soldNames());
     C.loaded = true;
@@ -305,6 +312,7 @@
     const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存";
   }
   window.clRefresh = refresh;
+  window.clCallFill = async () => { try { C.callLog = await Callout.countUntil(C.date, ""); C.f.callOut = String(C.callLog); C.saved = false; render(); } catch (e) { toast("声出し記録を読み込めませんでした", null, 2500, true); } };
   window.clSet = (k, v) => { C.f[k] = v; C.saved = false; refresh(); };
   window.clTog = (k) => { C.f[k] = !C.f[k]; C.saved = false; refresh(); };
   window.clReset = () => { C.f.deposited = true; C.f.resetOpen = false; C.saved = false; refresh(); };
@@ -441,7 +449,7 @@
         <div id="s-staff">${sStaff()}</div><div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
       <div class="card"><h2>報告項目</h2>
         <div class="row"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
-        <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)</span><span style="width:35%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.callOut || ""}" oninput="clSet('callOut',this.value)" /></span></div>
+        <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)<br><span class="sub">${C.callLog == null ? "声出し記録を読み込めませんでした" : `🎤 声出し記録：${C.callLog}回`} ${C.callLog != null ? `<a href="#" style="color:var(--blue-d);font-weight:700" onclick="clCallFill();return false">記録の回数を入れる</a>` : ""}</span></span><span style="width:35%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.callOut || ""}" oninput="clSet('callOut',this.value)" /></span></div>
         <div class="row dash"><span class="lab">欠品商品<br><span class="sub">売切設定から自動</span></span><b style="font-size:16px;text-align:right;white-space:pre-wrap">${esc(soldText() || "なし")}</b></div>
         <div class="sub" style="margin-top:8px">特記事項</div><textarea class="in l" style="height:60px;margin-top:4px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
       <div id="s-miss">${sMiss(r)}</div>
