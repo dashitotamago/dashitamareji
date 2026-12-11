@@ -5,7 +5,7 @@ const LATE_BUDGET_MULT = 0.8;
 const _holidayCache = {};
 let _allCfgCache = null;
 const state = { targetDate: "", checkpoint: "close", holidays: [], dateOverrides: {}, nextMonthHolidays: [], weekdaySlots: [], holidaySlots: [], holidayEndSlots: [],
-  confirmedMonth: {}, confirmed: {}, monthBudget: 0, avgWage: 1200, staffHours: [], sales: 0, staffDirectory: [] };
+  confirmedMonth: {}, confirmed: {}, monthBudget: 0, dayOv: {}, avgWage: 1200, staffHours: [], sales: 0, staffDirectory: [] };
 async function apiListValues(prefix) {
   const res = await fetch(`${API}?action=listValues&prefix=${encodeURIComponent(prefix)}`);
   const data = await res.json(); const out = {};
@@ -168,7 +168,7 @@ function dayPlannedHours(slots, dayConf) {
 }
 function monthBudgetInfo() {
   const [y, m] = state.targetDate.split("-").map(Number);
-  let sum = 0, wT = 0, pT = 0, hT = 0, nT = 0, lT = 0, lastEndT = "";
+  let sum = 0, wT = 0, pT = 0, hT = 0, nT = 0, lT = 0, lastEndT = "", ovT = null;
   const d = new Date(y, m - 1, 1);
   while (d.getMonth() === m - 1) {
     const k = dateKey(d);
@@ -178,12 +178,12 @@ function monthBudgetInfo() {
     const w = weightForPeople(people);
     const h = dayPlannedHours(slots, dayConf);
     sum += w * h;
-    if (k === state.targetDate) { wT = w; pT = people; nT = h; lT = 0; hT = h; lastEndT = dayLastEnd(slots, dayConf); }
+    if (k === state.targetDate) { wT = w; pT = people; nT = h; lT = 0; hT = h; lastEndT = dayLastEnd(slots, dayConf); const o = (state.dayOv || {})[k]; ovT = (o !== undefined && o !== null && o !== "" && Number.isFinite(Number(o))) ? Math.round(Number(o)) : null; }
     d.setDate(d.getDate() + 1);
   }
   const mb = Number(state.monthBudget) || 0;
   const base = mb > 0 && sum > 0 ? mb / sum : 0;
-  return { weight: wT, people: pT, hours: hT, normal: nT, late: lT, lastEnd: lastEndT, sum, baseRate: base, rate: base * wT };
+  return { weight: wT, people: pT, hours: hT, normal: nT, late: lT, lastEnd: lastEndT, sum, baseRate: base, rate: base * wT, ov: ovT };
 }
 function budgetCalc() {
   const g = monthBudgetInfo();
@@ -194,8 +194,13 @@ function budgetCalc() {
   const present = cumulativeStaffList().length; // 時間が0より大きいスタッフの人数
   const people = g.people > 0 ? Math.min(g.people, present) : present;
   const mult = weightForPeople(people);
-  const rate = g.baseRate * mult;
-  return { hours: round2(normal + late), normal, late, rate, mult, people, planned: g.hours, weight: g.weight, plannedPeople: g.people, baseRate: g.baseRate };
+  // 日ごとに変更した予算(管理者が設定)がある日は、その金額を基準にする(他の日の単価は変えない)
+  const ov = g.ov;
+  let baseRate = g.baseRate, fixed = false;
+  if (ov != null) { if (g.hours * g.weight > 0) baseRate = ov / (g.hours * g.weight); else fixed = true; }
+  const hoursAll = round2(normal + late);
+  const rate = fixed ? ov / Math.max(hoursAll, 1) : baseRate * mult;
+  return { hours: hoursAll, normal, late, rate, mult, people, planned: g.hours, weight: g.weight, plannedPeople: g.people, baseRate, ov, fixed };
 }
 function budgetBreakdownText() {
   const c = budgetCalc();
@@ -205,6 +210,7 @@ function budgetBreakdownText() {
 }
 function effectiveBudget() {
   const c = budgetCalc();
+  if (c.fixed) return Math.round(c.ov);
   return Math.round(c.rate * (c.normal + LATE_BUDGET_MULT * c.late));
 }
 function unitInfo() {
@@ -239,7 +245,7 @@ async function load(date) {
   const mKey = date.slice(0, 7);
   const nd = new Date(date + "T00:00:00"); nd.setDate(nd.getDate() + 1);
   const nextMKey = monthKey(nd);
-  const keys = ["staffList", "slotsConfig", "avgWageForReport", "confirmed:" + mKey, "monthBudget:" + mKey, "teijiReport:" + date + ":close"];
+  const keys = ["staffList", "slotsConfig", "avgWageForReport", "confirmed:" + mKey, "monthBudget:" + mKey, "dayBudgetOverride:" + mKey, "teijiReport:" + date + ":close"];
   const res = await fetch(`${API}?action=getMany&keys=${encodeURIComponent(JSON.stringify(keys))}&prefixes=${encodeURIComponent(JSON.stringify(["slotsConfig:", "config:"]))}`);
   const data = await res.json();
   if (!data || !data.values) throw new Error("bad response");
@@ -263,6 +269,7 @@ async function load(date) {
   state.confirmed = state.confirmedMonth[date] || {};
   state.avgWage = v.avgWageForReport != null ? Number(v.avgWageForReport) : 1200;
   state.monthBudget = Number(v["monthBudget:" + mKey]) || 0;
+  state.dayOv = v["dayBudgetOverride:" + mKey] || {};
   let names = []; const sl = v.staffList;
   try { const arr = typeof sl === "string" ? JSON.parse(sl) : sl; names = (arr || []).map((x) => (typeof x === "string" ? x : x && x.name)).filter(Boolean); } catch (e) {}
   state.staffDirectory = names;
