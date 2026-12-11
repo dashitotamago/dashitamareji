@@ -856,6 +856,8 @@ function viewSettings() {
       <div style="display:flex;gap:8px">${["A", "B", "C", "D"].map((l) => `<button class="gbtn ${state.deviceLetter === l ? "on" : ""}" style="padding:12px 22px;font-size:18px" onclick="setDevice('${l}')">${l}</button>`).join("")}</div>
       <label class="field">保存先</label>
       <div class="note">${Store.mode === "firebase" ? "Firebase（複数タブレットで即時に同期・オフライン対応）。人件費・予算はGASから読み込みます" : Store.mode === "gas" ? "Googleスプレッドシート（GAS）。複数タブレットは数秒おきに同期、オフライン中は端末に保存して復帰後に自動送信" : "試験モード（この端末だけ）。<b>config.js</b> にGASのURLを入れると本番になります"}</div>
+      <label class="field">声出し（呼び込み）の計測</label>
+      <div class="note">レジ画面の左下の「🎤」をタップすると、マイクで呼び込みの回数を数えます（音声は録音しません）。記録の確認・感度の調整は <a href="koedashi.html" style="color:var(--blue-d);font-weight:700">声出し記録サイト</a> で行います。</div>
     </div></div>`;
 }
 function setDevice(l) { state.deviceLetter = l; lsSet("reg_device", l); render(); }
@@ -884,5 +886,7 @@ function closeModal() { $("modal").innerHTML = ""; }
 <script src="analysis.js" onerror="void 0"></script>
 <script src="freee.js" onerror="void 0"></script>
 <script src="reserve.js" onerror="void 0"></script>
+<script src="callout.js" onerror="void 0"></script>
+<script>try { if (window.Callout) Callout.mountBadge(); } catch (e) {}</script>
 </body>
 </html>
