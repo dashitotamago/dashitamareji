@@ -75,39 +75,68 @@
 
   // ---------- 読み込み ----------
   async function loadDay(d) {
-    C.date = d; C.loaded = false; C.f = {}; C.saved = false; C.bud = { ok: false };
+    const seq = (C.seq = (C.seq || 0) + 1);
+    C.date = d; C.loaded = false; C.f = {}; C.saved = false; C.bud = { ok: false, loading: true }; C.callLog = null; C.callState = window.Callout ? "loading" : "none"; C.callAt = 0;
     render();
-    const cl = await Store.getDoc("closings", d);
+    // 画面に必要な「その日の締め」と「直近の締め(昨日レジ残り金・累計の引き継ぎ。休みがあっても最大10日さかのぼる)」だけを、並列で先に読む。
+    // 人件費・予算(シフトのデータ)と声出し記録は裏で読み込み、揃った所から表示する(これらを待たずに画面を開く)
+    const prevDays = Array.from({ length: 10 }, (_, i) => shiftDate(d, -(i + 1)));
+    const [cl, ...prevDocs] = await Promise.all([Store.getDoc("closings", d), ...prevDays.map((x) => Promise.resolve(Store.getDoc("closings", x)).catch(() => null))]);
+    if (seq !== C.seq) return;
     if (cl) { C.f = cl.form || {}; C.saved = true; }
-    // 直近の締めデータ(昨日レジ残り金・累計銀行入金の引き継ぎ)。休みの日があっても最大10日さかのぼる
+    C.needStaff = !Array.isArray(C.f.staffHours);
     C.prev = { rest: Number(lsGet("reg_lastRest", "0")) || 0, cum: 0, cumDet: {}, bar: null, found: false };
-    for (let k = 1; k <= 10; k++) {
-      const p = await Store.getDoc("closings", shiftDate(d, -k));
-      if (p) { C.prev = { rest: (p.restTotal || 0) + ((p.post && p.post.cash) || 0), postCash: (p.post && p.post.cash) || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, bar: p.bar == null ? null : Number(p.bar), found: true, date: p.date }; break; }
-    }
-    try {
-      if (window.RegBudget) {
-        const r = await RegBudget.load(d);
-        C.bud = { ok: true, existing: r.existingClose };
-        if (!Array.isArray(C.f.staffHours)) {
-          const ex = r.existingClose && Array.isArray(r.existingClose.staffHours) && r.existingClose.staffHours.length ? r.existingClose.staffHours : null;
-          C.f.staffHours = ex ? ex.map((x) => ({ name: x.name, hours: x.hours })) : []; // 確定シフトからの自動入力はしない(人を選んで時間を手入力)
-        }
-        if (C.f.callOut == null && r.existingClose && r.existingClose.callOutCount != null) C.f.callOut = String(r.existingClose.callOutCount);
-      }
-    } catch (e) { C.bud = { ok: false }; }
-    // 声出し(呼び込み)の記録(マイクで計測)から、その日の呼び込み回数を入れる。保存済みの値があればそれを優先(「記録から入れ直す」で更新できる)
-    try {
-      if (window.Callout) {
-        C.callLog = await Callout.countUntil(d, "");
-        if (C.f.callOut == null && C.callLog > 0) C.f.callOut = String(C.callLog);
-      }
-    } catch (e) { C.callLog = null; }
+    const p = prevDocs.find(Boolean);
+    if (p) C.prev = { rest: (p.restTotal || 0) + ((p.post && p.post.cash) || 0), postCash: (p.post && p.post.cash) || 0, cum: p.cumAfter || 0, cumDet: p.cumAfterDetail || {}, bar: p.bar == null ? null : Number(p.bar), found: true, date: p.date };
     if (!Array.isArray(C.f.staffHours)) C.f.staffHours = [];
     if (C.f.soldout == null) C.f.soldout = (d === state.today ? "" : soldNames());
     C.loaded = true;
     render();
+    loadBg(d, seq);
   }
+  async function loadBg(d, seq) {
+    const tasks = [];
+    if (window.RegBudget) tasks.push((async () => {
+      try {
+        const r = await RegBudget.load(d);
+        if (seq !== C.seq) return;
+        C.bud = { ok: true, existing: r.existingClose };
+        const ex = r.existingClose && Array.isArray(r.existingClose.staffHours) && r.existingClose.staffHours.length ? r.existingClose.staffHours : null;
+        if (C.needStaff && ex && !(C.f.staffHours || []).length) C.f.staffHours = ex.map((x) => ({ name: x.name, hours: x.hours })); // 保存済みの報告があれば、その人・時間を表示(シフトからの自動入力はしない)
+      } catch (e) { if (seq === C.seq) C.bud = { ok: false }; }
+      bgPaint(seq);
+    })());
+    if (window.Callout) tasks.push((async () => {
+      try { const n = await Callout.countUntil(d, ""); if (seq !== C.seq) return; C.callLog = n; C.callAt = Date.now(); C.callState = "ok"; }
+      catch (e) { if (seq === C.seq) { C.callLog = null; C.callState = "err"; } }
+      bgPaint(seq);
+    })());
+    await Promise.all(tasks);
+  }
+  function bgPaint(seq) {
+    if (seq !== C.seq || state.view !== "close" || !C.loaded) return;
+    const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
+    set("s-staff", sStaff()); set("s-wage", sWage()); set("s-call", sCall());
+    refresh();
+  }
+  // 累計呼び込み回数: 声出し記録からの自動入力のみ(手で変更はできない)。記録を読めないときだけ、保存済みの値を表示
+  function callN() {
+    if (C.callLog != null) return C.callLog;
+    if (C.f.callOut != null && C.f.callOut !== "") return n0(C.f.callOut);
+    const ex = C.bud && C.bud.existing;
+    return ex && ex.callOutCount != null ? n0(ex.callOutCount) : 0;
+  }
+  function sCall() {
+    if (C.callState === "loading") return `<b style="font-size:16px;color:#9a948a">読み込み中…</b>`;
+    if (C.callState === "err") return `<b class="big" style="font-size:20px">${callN()}回</b><div class="sub" style="text-align:right;color:#B5541E">声出し記録を読み込めませんでした</div>`;
+    return `<b class="big" style="font-size:20px">${callN()}回</b>`;
+  }
+  function sWage() {
+    if (!(C.bud && C.bud.ok)) return C.bud && C.bud.loading ? `<b style="font-size:16px;color:#9a948a">読み込み中…</b>` : `<b>—</b>`;
+    return `<input class="in" type="number" inputmode="numeric" style="width:110px;text-align:right" value="${RegBudget.state.avgWage}" oninput="clWage(this.value)" onchange="clWageSave()" /> 円`;
+  }
+  function hSum() { return (C.f.staffHours || []).reduce((a, x) => a + (Number(x.hours) || 0), 0); }
+  function sHsum() { return `${r2(hSum())}時間`; }
 
   function dayOrders(d) {
     const src = d === state.today ? state.orders : (d === state.histDate ? state.histOrders : []);
@@ -181,11 +210,11 @@
     if (r.bud) {
       const b = r.bud;
       L.push("", "クローズ定時報告致します。", `売上（税抜）：${n2(b.excl)}`, `予算：${n2(b.budget)}（${b.breakdown}）`, `予算達成率：${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%`);
-      L.push(`人件費：${n2(b.labor)}`, `労働時間：${r2(b.hours)}時間`);
+      L.push(`人件費：${n2(b.labor)}`, `退勤までの予測労働時間：${r2(b.hours)}時間`);
       if (b.list.length) { L.push("【出勤者】"); b.list.forEach((x) => L.push(`${x.name}：${r2(x.hours)}時間`)); }
       L.push(`人件費率：${b.rate.toFixed(1)}%`);
     }
-    L.push(`20分オーバー　${r.over20}件`, `累計呼び込み回数(77db以上)　${f.callOut || 0}回`, "欠品商品");
+    L.push(`20分オーバー　${r.over20}件`, `累計呼び込み回数(77db以上)　${callN()}回`, "欠品商品");
     if (soldText().trim()) L.push(soldText().trim());
     if (f.note && f.note.trim()) L.push("", f.note.trim());
     return L.join("\n");
@@ -264,9 +293,10 @@
   }
   function sBud(r) {
     const b = r.bud;
+    if (!b && C.bud && C.bud.loading) return `<div class="sub">人件費・予算のデータを読み込み中…</div>`;
     if (!b) return `<div class="sub">シフト・予算データを読み込めませんでした（オフラインの可能性があります）。通信が戻ってからこの画面を開き直すと表示されます。</div>`;
     const ok = b.u && b.u.ok;
-    return `<div class="row dash"><span class="lab">人件費（平均時給 ${n2(b.wage)}円 × ${r2(b.hours)}h）</span><b>${yen(b.labor)}</b></div>
+    return `<div class="row dash"><span class="lab">人件費（平均時給 ${n2(b.wage)}円 × 予測労働時間 ${r2(b.hours)}h）</span><b>${yen(b.labor)}</b></div>
       <div class="row dash"><span class="lab">人件費率（税抜売上比）</span><b>${b.rate.toFixed(1)}%</b></div>
       <div class="row dash"><span class="lab">予算（${esc(b.breakdown)}）</span><b>${yen(b.budget)}</b></div>
       <div class="row dash"><span class="lab">予算達成率（税抜売上 ${yen(b.excl)}）</span><b>${b.budget > 0 ? (b.excl / b.budget * 100).toFixed(1) : "0.0"}%</b></div>
@@ -276,7 +306,7 @@
   function sStaff() {
     const dir = (window.RegBudget && RegBudget.state.staffDirectory) || [];
     return (C.f.staffHours || []).map((x, i) => `<div class="prow"><select class="in" style="flex:2" onchange="clStaff(${i},'name',this.value)"><option value=""></option>${dir.map((nm) => `<option ${nm === x.name ? "selected" : ""}>${esc(nm)}</option>`).join("")}${x.name && !dir.includes(x.name) ? `<option selected>${esc(x.name)}</option>` : ""}</select>
-      <input class="in" style="flex:1" type="number" step="0.25" inputmode="decimal" placeholder="時間" value="${x.hours === 0 || x.hours ? x.hours : ""}" oninput="clStaff(${i},'hours',this.value)" /><button class="x" onclick="clStaffDel(${i})">✕</button></div>`).join("")
+      <input class="in" style="flex:1" type="number" step="0.25" inputmode="decimal" placeholder="予測の時間" value="${x.hours === 0 || x.hours ? x.hours : ""}" oninput="clStaff(${i},'hours',this.value)" /><button class="x" onclick="clStaffDel(${i})">✕</button></div>`).join("")
       + `<button class="btn3" onclick="clStaffAdd()">＋ スタッフを追加</button>`;
   }
 
@@ -307,12 +337,12 @@
     const r = calc();
     const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
     set("s-sales", sSales(r)); set("s-prodrows", sProdRows(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r)); set("s-exch", sExch(r)); set("s-miss", sMiss(r)); set("s-text", sText(r));
+    set("s-hsum", sHsum());
     const sb = $c("s-save"); if (sb) sb.disabled = missing(r).length > 0;
     const a = $c("tb"), b = $c("tr"); if (a) a.textContent = yen(r.bank); if (b) b.textContent = yen(r.rest);
     const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存";
   }
   window.clRefresh = refresh;
-  window.clCallFill = async () => { try { C.callLog = await Callout.countUntil(C.date, ""); C.f.callOut = String(C.callLog); C.saved = false; render(); } catch (e) { toast("声出し記録を読み込めませんでした", null, 2500, true); } };
   window.clSet = (k, v) => { C.f[k] = v; C.saved = false; refresh(); };
   window.clTog = (k) => { C.f[k] = !C.f[k]; C.saved = false; refresh(); };
   window.clReset = () => { C.f.deposited = true; C.f.resetOpen = false; C.saved = false; refresh(); };
@@ -326,8 +356,8 @@
   window.clStaff = (i, k, v) => { C.f.staffHours[i][k] = v; C.saved = false; refresh(); };
   window.clStaffAdd = () => { C.f.staffHours.push({ name: "", hours: "" }); $c("s-staff").innerHTML = sStaff(); };
   window.clStaffDel = (i) => { C.f.staffHours.splice(i, 1); $c("s-staff").innerHTML = sStaff(); refresh(); };
-  window.clWage = (v) => { if (window.RegBudget) { RegBudget.state.avgWage = Number(v) || 0; refresh(); } };
-  window.clWageSave = () => { if (window.RegBudget) rawSet("avgWageForReport", RegBudget.state.avgWage); };
+  window.clWage = (v) => { if (window.RegBudget) { RegBudget.state.avgWage = Number(v) || 0; C.saved = false; refresh(); } };
+  window.clWageSave = () => { if (window.RegBudget) rawSet("regAvgWage", RegBudget.state.avgWage); /* レジ締め専用(定時報告の平均時給とは別) */ };
   window.clPrevRest = (v) => { C.prev.rest = n0(v); C.saved = false; refresh(); };
 
   window.clCopy = async () => {
@@ -335,7 +365,8 @@
     try { await navigator.clipboard.writeText(t); toast("コピーしました。LINEに貼り付けてください", null, 3000); }
     catch (e) { showModal(`<h3>報告文</h3><textarea class="inp" style="height:320px" readonly>${esc(t)}</textarea><div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`); }
   };
-  window.clSave = () => {
+  window.clSave = async () => {
+    if (window.Callout) { try { C.callLog = await Callout.countUntil(C.date, ""); C.callAt = Date.now(); C.callState = "ok"; } catch (e) {} }
     const r = calc();
     const miss = missing(r);
     if (miss.length) { toast("保存できません：" + miss.join("、"), null, 4500, true); return; }
@@ -345,7 +376,7 @@
     lsSet("reg_lastRest", String(r.rest));
     if (r.bud && C.bud.ok) {
       const b = r.bud, u = b.u, ex = C.bud.existing || {};
-      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(r.over20), callOutCount: String(C.f.callOut || "0"),
+      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(r.over20), callOutCount: String(callN()),
         missingItems: soldText(), staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
       if (b.excl > 0 && b.budget > 0) {
         rep.final = { sales: Math.round(b.excl), budget: b.budget, hours: r2(b.hours), labor: Math.round(b.labor), plannedHours: u.planned, budgetPlanned: b.budget, budgetActual: Math.round(u.hours * u.budgetUnit),
@@ -414,6 +445,10 @@
     } catch (e) {} finally { syncBusy = false; }
   }
   setInterval(syncPostClose, 6000);
+  setInterval(async () => {
+    if (state.view !== "close" || !C.loaded || !window.Callout || C.date !== state.today || Date.now() - (C.callAt || 0) < 60000) return;
+    try { C.callLog = await Callout.countUntil(C.date, ""); C.callAt = Date.now(); C.callState = "ok"; const e = $c("s-call"); if (e) e.innerHTML = sCall(); } catch (e) {}
+  }, 15000);
 
   // ---------- 画面 ----------
   window.viewClose = function () {
@@ -443,13 +478,18 @@
       <div class="card"><h2>商品点数 <span>レジの会計から自動集計</span></h2><div id="s-prodrows">${sProdRows(r)}</div></div>
       <div class="card"><h2>ドリンク比率 <span>サンドメニューに対するドリンクの割合</span></h2><div id="s-ratio">${sRatio(r)}</div></div>
       <div class="card"><h2>人件費・予算 <span>定時報告と同じ計算</span></h2>
-        <div class="sub">労働時間は手入力です。人件費＝平均時給×労働時間の合計で概算します。</div>
-        <div class="row"><span class="lab">人件費計算用 平均時給（定時報告アプリの設定を自動で使用）</span><b style="font-size:18px">${C.bud && C.bud.ok ? n2(RegBudget.state.avgWage) + "円" : "—"}</b></div>
-        <div class="sub" style="margin-bottom:4px">出勤者と労働時間（人を選んで、その日の労働時間を入力してください）</div>
-        <div id="s-staff">${sStaff()}</div><div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
+        <div class="sub">人件費＝平均時給×退勤までの予測労働時間の合計で概算します。</div>
+        <div class="row"><span class="lab">人件費計算用 平均時給<br><span class="sub">レジ締め用の設定です（定時報告アプリとは別に、ここで決めます）</span></span><span id="s-wage" style="text-align:right">${sWage()}</span></div>
+        <div style="background:#FFF1DC;border:2px solid #B5541E;border-radius:12px;padding:12px;margin:10px 0">
+          <div style="font-size:19px;font-weight:900;color:#B5541E">⏱ 退勤までの予測労働時間</div>
+          <div class="sub" style="margin:2px 0 8px">各スタッフが<b>退勤するまで</b>の労働時間の<b>予測</b>を入力してください（人を選んで、予測の時間を入れます）。</div>
+          <div id="s-staff">${sStaff()}</div>
+          <div class="row dash" style="margin-top:6px"><span class="lab" style="font-weight:800;color:#B5541E">予測労働時間の合計</span><b id="s-hsum" style="font-size:24px;color:#B5541E">${sHsum()}</b></div>
+        </div>
+        <div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
       <div class="card"><h2>報告項目</h2>
         <div class="row"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
-        <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)<br><span class="sub">${C.callLog == null ? "声出し記録を読み込めませんでした" : `🎤 声出し記録：${C.callLog}回`} ${C.callLog != null ? `<a href="#" style="color:var(--blue-d);font-weight:700" onclick="clCallFill();return false">記録の回数を入れる</a>` : ""}</span></span><span style="width:35%"><input class="in" type="number" inputmode="numeric" placeholder="0" value="${f.callOut || ""}" oninput="clSet('callOut',this.value)" /></span></div>
+        <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)<br><span class="sub">🎤 声出し記録から自動入力（変更はできません。訂正は声出し記録サイトで）</span></span><span id="s-call" style="text-align:right">${sCall()}</span></div>
         <div class="row dash"><span class="lab">欠品商品<br><span class="sub">売切設定から自動</span></span><b style="font-size:16px;text-align:right;white-space:pre-wrap">${esc(soldText() || "なし")}</b></div>
         <div class="sub" style="margin-top:8px">特記事項</div><textarea class="in l" style="height:60px;margin-top:4px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
       <div id="s-miss">${sMiss(r)}</div>
