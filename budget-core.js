@@ -2,6 +2,16 @@
 (function () {
 const API = window.REG_API_URL;
 const LATE_BUDGET_MULT = 0.8;
+// シフトの枠の設定が未保存のときに使う初期値(定時報告アプリと同じ)
+const DEFAULT_WEEKDAY_SLOTS = [{ id: "w1", label: "ワンオペ", start: "09:00", end: "18:00" }];
+const DEFAULT_HOLIDAY_SLOTS = [
+  { id: "s1", label: "10:00〜15:00", start: "10:00", end: "15:00" },
+  { id: "s2", label: "11:30〜16:30", start: "11:30", end: "16:30" },
+];
+const DEFAULT_HOLIDAY_END_SLOTS = [
+  { id: "h1", label: "10:00〜15:00", start: "10:00", end: "15:00" },
+  { id: "h2", label: "11:30〜16:30", start: "11:30", end: "16:30" },
+];
 const _holidayCache = {};
 let _allCfgCache = null;
 const state = { targetDate: "", checkpoint: "close", holidays: [], dateOverrides: {}, nextMonthHolidays: [], weekdaySlots: [], holidaySlots: [], holidayEndSlots: [],
@@ -245,7 +255,7 @@ async function load(date) {
   const mKey = date.slice(0, 7);
   const nd = new Date(date + "T00:00:00"); nd.setDate(nd.getDate() + 1);
   const nextMKey = monthKey(nd);
-  const keys = ["staffList", "slotsConfig", "avgWageForReport", "confirmed:" + mKey, "monthBudget:" + mKey, "dayBudgetOverride:" + mKey, "teijiReport:" + date + ":close"];
+  const keys = ["staffList", "slotsConfig", "avgWageForReport", "regAvgWage", "confirmed:" + mKey, "monthBudget:" + mKey, "dayBudgetOverride:" + mKey, "teijiReport:" + date + ":close"];
   const res = await fetch(`${API}?action=getMany&keys=${encodeURIComponent(JSON.stringify(keys))}&prefixes=${encodeURIComponent(JSON.stringify(["slotsConfig:", "config:"]))}`);
   const data = await res.json();
   if (!data || !data.values) throw new Error("bad response");
@@ -267,7 +277,8 @@ async function load(date) {
   state.holidayEndSlots = pickSlots("holidayEnd", snap, slotsCfg);
   state.confirmedMonth = v["confirmed:" + mKey] || {};
   state.confirmed = state.confirmedMonth[date] || {};
-  state.avgWage = v.avgWageForReport != null ? Number(v.avgWageForReport) : 1200;
+  // 平均時給: レジ締め専用の設定(regAvgWage)を使う。まだ決めていなければ、定時報告アプリの値を初期値として使う
+  state.avgWage = v.regAvgWage != null && v.regAvgWage !== "" ? Number(v.regAvgWage) : (v.avgWageForReport != null ? Number(v.avgWageForReport) : 1200);
   state.monthBudget = Number(v["monthBudget:" + mKey]) || 0;
   state.dayOv = v["dayBudgetOverride:" + mKey] || {};
   let names = []; const sl = v.staffList;
