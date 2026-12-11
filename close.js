@@ -91,7 +91,7 @@
         C.bud = { ok: true, existing: r.existingClose };
         if (!Array.isArray(C.f.staffHours)) {
           const ex = r.existingClose && Array.isArray(r.existingClose.staffHours) && r.existingClose.staffHours.length ? r.existingClose.staffHours : null;
-          C.f.staffHours = ex ? ex.map((x) => ({ name: x.name, hours: x.hours })) : RegBudget.plannedBreakdown().map((x) => ({ name: x.name, hours: x.hours }));
+          C.f.staffHours = ex ? ex.map((x) => ({ name: x.name, hours: x.hours })) : []; // 確定シフトからの自動入力はしない(人を選んで時間を手入力)
         }
         if (C.f.callOut == null && r.existingClose && r.existingClose.callOutCount != null) C.f.callOut = String(r.existingClose.callOutCount);
       }
@@ -437,7 +437,7 @@
       <div class="card"><h2>人件費・予算 <span>定時報告と同じ計算</span></h2>
         <div class="sub">労働時間は手入力です。人件費＝平均時給×労働時間の合計で概算します。</div>
         <div class="row"><span class="lab">人件費計算用 平均時給（定時報告アプリの設定を自動で使用）</span><b style="font-size:18px">${C.bud && C.bud.ok ? n2(RegBudget.state.avgWage) + "円" : "—"}</b></div>
-        <div class="sub" style="margin-bottom:4px">出勤者と労働時間（確定シフトから自動入力済み。実際に合わせて直してください）</div>
+        <div class="sub" style="margin-bottom:4px">出勤者と労働時間（人を選んで、その日の労働時間を入力してください）</div>
         <div id="s-staff">${sStaff()}</div><div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
       <div class="card"><h2>報告項目</h2>
         <div class="row"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
