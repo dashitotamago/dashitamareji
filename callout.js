@@ -7,7 +7,7 @@
   "use strict";
   const API = (typeof window !== "undefined" && window.REG_API_URL) || "https://script.google.com/macros/s/AKfycbzUSPmWXfZTvMLiOa8bucfhU3UgJdUqxucc7NWDCq2WMRHsjHqPFRDm34F8S3og8i_b/exec";
   const TICK = 50; // ms
-  const DEF = { thr: 70, minSec: 0.5, maxSec: 5, hang: 0.4, offset: 100, place: "" };
+  const DEF = { thr: 70, minSec: 0.5, maxSec: 5, hang: 0.4, offset: 100, place: "", mix: "pr" };
   const LS = { cfg: "callout:cfg", dev: "callout:dev", pend: "callout:pend", day: "callout:day" };
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -126,14 +126,24 @@
     emit("level", level);
   }
   async function requestWake() { try { if (navigator.wakeLock) { wake = await navigator.wakeLock.request("screen"); } } catch (e) {} }
+  // 他の音(Bluetoothの音楽など)を止めにくくするための、Safariの音声の扱い指定(対応していない端末では何も起きない)
+  function applyMix() {
+    try {
+      const as = navigator.audioSession; if (!as) return;
+      const m = cfg.mix;
+      as.type = m === "ambient" ? "ambient" : m === "pr" ? "play-and-record" : "auto";
+    } catch (e) {}
+  }
   async function start() {
     if (running) return true;
+    applyMix();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     } catch (e) { emit("error", "マイクを使えませんでした。ブラウザのマイクの許可を確認してください。"); return false; }
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC();
     try { await ctx.resume(); } catch (e) {}
+    applyMix();
     const src = ctx.createMediaStreamSource(stream);
     analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
     buf = new Float32Array(analyser.fftSize);
@@ -151,6 +161,7 @@
     try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
     try { ctx.close(); } catch (e) {}
     try { if (wake) wake.release(); } catch (e) {}
+    try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (e) {}
     stream = ctx = analyser = wake = null; running = false; level = -99;
     flush();
     emit("state", false);
