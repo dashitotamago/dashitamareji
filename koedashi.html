@@ -115,6 +115,9 @@ function render() {
         <label class="f">長すぎる声（秒）— これ以上続いたら「その他(レジ・雑談)」で数えない</label><input type="number" step="0.5" id="s_max" value="${c.maxSec}">
         <label class="f">途切れても同じ1回とみなす間隔（秒）</label><input type="number" step="0.1" id="s_hang" value="${c.hang}">
         <label class="f">この端末の名前（例：レジ）</label><input type="text" id="s_place" value="${esc(c.place)}">
+        <label class="f">音楽との共存（Bluetoothの音楽が消えるとき）</label>
+        <select id="s_mix"><option value="pr" ${c.mix === "pr" ? "selected" : ""}>方法A：通話・録音用に指定（おすすめ）</option><option value="ambient" ${c.mix === "ambient" ? "selected" : ""}>方法B：他の音と混ぜる指定</option><option value="off" ${c.mix === "off" ? "selected" : ""}>何もしない（以前と同じ）</option></select>
+        <p class="note">変えたあとは、計測をいったん止めて、もう一度始めてください。</p>
         <div class="row" style="margin-top:12px"><button class="btn" onclick="saveSet()">保存</button></div>${msg ? `<div class="ok">${esc(msg)}</div>` : ""}</div>
       <div class="card"><p class="h">大きさの合わせ込み（最初に1回）</p>
         <p class="note" style="margin-top:0">iPadのマイクでは、dBの絶対値が正確には出ません。いつもの呼び込みの声を出して、その大きさを「${c.thr}dB」として登録します。</p>
@@ -160,7 +163,7 @@ async function addMan() {
 }
 function saveSet() {
   const n = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v > 0 ? v : d; };
-  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim() });
+  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim(), mix: $("s_mix").value });
   msg = "保存しました"; render();
 }
 async function doCalib() {
