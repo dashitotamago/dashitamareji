@@ -7,7 +7,7 @@
   "use strict";
   const API = (typeof window !== "undefined" && window.REG_API_URL) || "https://script.google.com/macros/s/AKfycbzUSPmWXfZTvMLiOa8bucfhU3UgJdUqxucc7NWDCq2WMRHsjHqPFRDm34F8S3og8i_b/exec";
   const TICK = 50; // ms
-  const DEF = { thr: 70, minSec: 0.5, maxSec: 5, hang: 0.4, offset: 100, place: "", mix: "pr" };
+  const DEF = { thr: 70, minSec: 0.5, maxSec: 5, hang: 0.4, offset: 100, place: "", mix: "pr", mic: "" };
   const LS = { cfg: "callout:cfg", dev: "callout:dev", pend: "callout:pend", day: "callout:day" };
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -134,11 +134,25 @@
       as.type = m === "ambient" ? "ambient" : m === "pr" ? "play-and-record" : "auto";
     } catch (e) {}
   }
+  // 使えるマイクの一覧(許可前は名前が空のことがある)
+  async function listMics() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+      const ds = await navigator.mediaDevices.enumerateDevices();
+      return ds.filter((d) => d.kind === "audioinput").map((d, i) => ({ id: d.deviceId, label: d.label || "マイク" + (i + 1) }));
+    } catch (e) { return []; }
+  }
   async function start() {
     if (running) return true;
     applyMix();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: cfg.mic ? { ...base, deviceId: { exact: cfg.mic } } : base });
+      } catch (e2) {
+        if (!cfg.mic) throw e2;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: base }); // 選んだマイクが使えない時は、いつものマイクで続ける
+      }
     } catch (e) { emit("error", "マイクを使えませんでした。ブラウザのマイクの許可を確認してください。"); return false; }
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC();
@@ -261,7 +275,7 @@
   }
 
   window.Callout = {
-    start, stop, flush, calibrate, saveCfg, fetchDay, fetchMonth, setOff, addManual, countUntil, mountBadge, syncToday, todayStats,
+    start, stop, flush, listMics, calibrate, saveCfg, fetchDay, fetchMonth, setOff, addManual, countUntil, mountBadge, syncToday, todayStats,
     on: (f) => { listeners.add(f); return () => listeners.delete(f); },
     get cfg() { return cfg; }, get running() { return running; }, get level() { return level; }, get dev() { return dev; },
     get pendingCount() { return pending().length; }, dateOf, Detector, _DEF: DEF,
