@@ -117,6 +117,9 @@ function render() {
         <label class="f">この端末の名前（例：レジ）</label><input type="text" id="s_place" value="${esc(c.place)}">
         <label class="f">音楽との共存（Bluetoothの音楽が消えるとき）</label>
         <select id="s_mix"><option value="pr" ${c.mix === "pr" ? "selected" : ""}>方法A：通話・録音用に指定（おすすめ）</option><option value="ambient" ${c.mix === "ambient" ? "selected" : ""}>方法B：他の音と混ぜる指定</option><option value="off" ${c.mix === "off" ? "selected" : ""}>何もしない（以前と同じ）</option></select>
+        <label class="f">使うマイク（Bluetoothをつないだまま音楽を止めたくない時は、iPad本体のマイクを選ぶ）</label>
+        <select id="s_mic"><option value="">自動（端末まかせ）</option>${(window.micList || []).map((d) => `<option value="${esc(d.id)}" ${c.mic === d.id ? "selected" : ""}>${esc(d.label)}</option>`).join("")}</select>
+        <div class="row" style="margin-top:6px"><button class="btn gray sm" onclick="loadMics()">マイク一覧を読み込む</button><span class="note" style="margin:0">${(window.micList || []).length ? (window.micList.length + "件") : "計測を一度始めたあとだと名前が出ます"}</span></div>
         <p class="note">変えたあとは、計測をいったん止めて、もう一度始めてください。</p>
         <div class="row" style="margin-top:12px"><button class="btn" onclick="saveSet()">保存</button></div>${msg ? `<div class="ok">${esc(msg)}</div>` : ""}</div>
       <div class="card"><p class="h">大きさの合わせ込み（最初に1回）</p>
@@ -161,9 +164,10 @@ async function addMan() {
   try { await C.addManual(logDate, $("manT").value || "12:00"); msg = "1回追加しました"; await loadLog(); return; } catch (x) { err = "保存できませんでした。もう一度お試しください。"; }
   render();
 }
+async function loadMics() { window.micList = await C.listMics(); render(); }
 function saveSet() {
   const n = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v > 0 ? v : d; };
-  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim(), mix: $("s_mix").value });
+  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim(), mix: $("s_mix").value, mic: $("s_mic").value });
   msg = "保存しました"; render();
 }
 async function doCalib() {
