@@ -103,7 +103,15 @@
     let best = ps.find((p) => namesOf(p).includes(n));
     if (best) return best;
     const c = [];
-    ps.forEach((p) => { namesOf(p).forEach((pn) => { if (pn.length >= 2 && (n.includes(pn) || pn.includes(n))) c.push({ p, len: pn.length }); }); });
+    ps.forEach((p) => { namesOf(p).forEach((pn) => {
+      if (pn.length < 2) return;
+      if (pn.includes(n)) { c.push({ p, len: pn.length }); return; }          // レジ側の名前のほうが長い
+      if (n.includes(pn)) {                                                    // 予約側の名前のほうが長い
+        // 余った部分に「牛しぐれ」のような別の商品を表す言葉が残るなら、別の商品なので合わせない(括弧の注記や2文字以内の差だけ許す)
+        const rest = n.replace(pn, "").replace(/[（(][^）)]*[）)]/g, "");
+        if (rest.length <= 2) c.push({ p, len: pn.length });
+      }
+    }); });
     c.sort((a, b) => b.len - a.len);
     return c[0] ? c[0].p : null;
   }
@@ -179,17 +187,19 @@
   // 略称は正式名称の一部の文字でできていることが多いので、「他の商品名にはない文字」ほど重く見て照合する
   function makeScorer(resNames, ps) {
     const R2 = resNames.map(norm);
-    const wt = (c) => 1 / Math.max(1, R2.filter((n) => n.includes(c)).length);
-    const allN = ps.map((p) => norm(p.name));
-    // 他の商品名の一部になっている商品(例:「だし巻き卵サンド」)は、名前が完全に同じ時だけ対象にする
-    const generic = (p) => allN.some((n) => n !== norm(p.name) && n.includes(norm(p.name)));
+    const wt = (c) => { const k = Math.max(1, R2.filter((n) => n.includes(c)).length); return 1 / (k * k * k); };
     return (resName) => {
-      const n = norm(resName);
-      const sc = ps.filter((p) => norm(p.name) && !generic(p)).map((p) => {
-        const cs = [...new Set(norm(p.name).split(""))];
-        const tot = cs.reduce((a, c) => a + wt(c), 0) || 1, hit = cs.filter((c) => n.includes(c)).reduce((a, c) => a + wt(c), 0);
-        return { p, s: hit / tot };
-      }).sort((x, y) => y.s - x.s);
+      const n = norm(resName), rcs = [...new Set(n.split(""))], rtot = rcs.reduce((x, c) => x + wt(c), 0) || 1;
+      // 「増し」「追加」「無し」「抜き」などの注文の変更(トッピング)は、同じ言葉を持つ商品としか合わせない
+      const mk = (t) => /増|追加|無し|なし|抜き|トッピング/.test(t);
+      const sc = ps.filter((p) => norm(p.name) && mk(n) === mk(norm(p.name))).map((p) => {
+        const pn = norm(p.name), cs = [...new Set(pn.split(""))];
+        const tot = cs.reduce((x, c) => x + wt(c), 0) || 1;
+        const cov = cs.filter((c) => n.includes(c)).reduce((x, c) => x + wt(c), 0) / tot;   // レジの名前の文字が、予約側にどれだけあるか
+        const rev = rcs.filter((c) => pn.includes(c)).reduce((x, c) => x + wt(c), 0) / rtot; // 予約側の特徴的な文字(牛しぐれ等)を、レジの名前が説明できているか
+        return { p, cov, s: cov > 0 && rev > 0 ? (2 * cov * rev) / (cov + rev) : 0 };
+      }).filter((x) => x.cov >= 0.75).sort((x, y) => y.s - x.s);
+      // 「だし巻き卵サンド」のような共通部分だけの商品は、特徴的な文字(牛しぐれ等)を説明できないので点が低くなる
       return { p: sc[0] ? sc[0].p : null, score: sc[0] ? sc[0].s : 0, gap: sc[0] ? sc[0].s - (sc[1] ? sc[1].s : 0) : 0 };
     };
   }
@@ -210,7 +220,7 @@
       uniq.forEach((nm) => {
         if (ps.some((p) => namesOf(p).includes(norm(nm)))) { same.push(nm); return; }
         const { p, score, gap } = scorer(nm);
-        if (p && score >= 0.75 && gap >= 0.15) { (plan[p.id] = plan[p.id] || { p, add: [] }).add.push(nm); done.push([nm, p.name, score]); }
+        if (p && score >= 0.35 && gap >= 0.08) { (plan[p.id] = plan[p.id] || { p, add: [] }).add.push(nm); done.push([nm, p.name, score]); }
         else ask.push([nm, p ? p.name : "", score]);
       });
       Object.values(plan).forEach(({ p, add }) => {
