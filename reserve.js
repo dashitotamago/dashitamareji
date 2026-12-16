@@ -95,13 +95,17 @@
     });
     return out;
   }
+  // 予約サイトの正式名称(商品の「予約サイトでの正式名称」に登録)と、レジの略称の両方で照合する
+  const aliasesOf = (p) => String(p.resNames || "").split(/[、,，\n]/).map(norm).filter(Boolean);
+  const namesOf = (p) => [norm(p.name)].concat(aliasesOf(p)).filter(Boolean);
   function matchProduct(name) {
     const n = norm(name), ps = activeProducts();
-    let best = ps.find((p) => norm(p.name) === n);
+    let best = ps.find((p) => namesOf(p).includes(n));
     if (best) return best;
-    const c = ps.filter((p) => { const pn = norm(p.name); return pn.length >= 2 && (n.includes(pn) || pn.includes(n)); });
-    c.sort((a, b) => norm(b.name).length - norm(a.name).length);
-    return c[0] || null;
+    const c = [];
+    ps.forEach((p) => { namesOf(p).forEach((pn) => { if (pn.length >= 2 && (n.includes(pn) || pn.includes(n))) c.push({ p, len: pn.length }); }); });
+    c.sort((a, b) => b.len - a.len);
+    return c[0] ? c[0].p : null;
   }
   window.resPay = function (id) {
     const r = R.list.find((x) => x.reservationId === id); if (!r) return;
@@ -130,7 +134,7 @@
     state.guestStr = "";
     go("items");
     const sum = B.sum;
-    if (unmatched.length) toast("⚠ レジに無い商品があります：" + unmatched.join("、") + "（金額を確認してください）", null, 9000, true);
+    if (unmatched.length) toast("⚠ レジに無い商品があります：" + unmatched.join("、") + "（商品設定の「予約サイトでの正式名称」に登録すると、次から自動で合います。今回は金額を確認してください）", null, 9000, true);
     else if (Number(r.total) && sum !== Number(r.total)) toast(`⚠ 予約の合計（${yen(Number(r.total))}）とレジの合計（${yen(sum)}）が違います。内容を確認してください`, null, 9000, true);
   };
 
@@ -170,6 +174,59 @@
     return `<div class="resbar"><div class="rl">📅 予約<br>${todo.length}件${R.ok === false ? '<br><span style="color:#c0392b;font-size:11px">接続エラー</span>' : ""}</div>${cards}</div>`;
   };
 
+
+  // ---------- 予約サイトの商品名と、レジの商品を自動で結びつける ----------
+  // 略称は正式名称の一部の文字でできていることが多いので、「他の商品名にはない文字」ほど重く見て照合する
+  function makeScorer(resNames, ps) {
+    const R2 = resNames.map(norm);
+    const wt = (c) => 1 / Math.max(1, R2.filter((n) => n.includes(c)).length);
+    const allN = ps.map((p) => norm(p.name));
+    // 他の商品名の一部になっている商品(例:「だし巻き卵サンド」)は、名前が完全に同じ時だけ対象にする
+    const generic = (p) => allN.some((n) => n !== norm(p.name) && n.includes(norm(p.name)));
+    return (resName) => {
+      const n = norm(resName);
+      const sc = ps.filter((p) => norm(p.name) && !generic(p)).map((p) => {
+        const cs = [...new Set(norm(p.name).split(""))];
+        const tot = cs.reduce((a, c) => a + wt(c), 0) || 1, hit = cs.filter((c) => n.includes(c)).reduce((a, c) => a + wt(c), 0);
+        return { p, s: hit / tot };
+      }).sort((x, y) => y.s - x.s);
+      return { p: sc[0] ? sc[0].p : null, score: sc[0] ? sc[0].s : 0, gap: sc[0] ? sc[0].s - (sc[1] ? sc[1].s : 0) : 0 };
+    };
+  }
+  window.resAutoLink = async () => {
+    try {
+      const u = R.cfg.url.trim();
+      const r = await fetch(u + (u.includes("?") ? "&" : "?") + "action=config");
+      const j = await r.json();
+      const menu = (j && (j.menu || (j.config && j.config.menu))) || [];
+      if (!menu.length) { toast("予約サイトの商品一覧を読み込めませんでした", null, 4000, true); return; }
+      const ps = activeProducts();
+      const done = [], same = [], ask = [];
+      // 予約サイトの商品名とオプション名(「サーモン増し +100円」の金額部分を除く)の両方を対象にする
+      const names = [];
+      menu.forEach((m) => { if (m && m.name) names.push(m.name); (m.options || []).forEach((o) => { const l = String(typeof o === "string" ? o : o.label || "").replace(/[+＋]\s*[\d,]+\s*円?/, "").trim(); if (l) names.push(l); }); });
+      const plan = {};
+      const uniq = [...new Set(names)], scorer = makeScorer(uniq, ps);
+      uniq.forEach((nm) => {
+        if (ps.some((p) => namesOf(p).includes(norm(nm)))) { same.push(nm); return; }
+        const { p, score, gap } = scorer(nm);
+        if (p && score >= 0.75 && gap >= 0.15) { (plan[p.id] = plan[p.id] || { p, add: [] }).add.push(nm); done.push([nm, p.name, score]); }
+        else ask.push([nm, p ? p.name : "", score]);
+      });
+      Object.values(plan).forEach(({ p, add }) => {
+        const cur = String(p.resNames || "").split(/[、,，\n]/).map((x) => x.trim()).filter(Boolean);
+        const merged = cur.concat(add.filter((x) => !cur.includes(x)));
+        Store.patch("products", p.id, { resNames: merged.join("、") });
+      });
+      const row = (a) => `<div class="note" style="margin:4px 0">${esc(a[0])} ⇔ ${esc(a[1] || "（該当なし）")}</div>`;
+      showModal(`<h3>予約サイトの商品名を合わせました</h3>
+        <p class="note">予約サイトの商品 ${names.length}件のうち、すでに合っていたもの ${same.length}件、今回自動で登録したもの ${done.length}件、合わせられなかったもの ${ask.length}件です。</p>
+        ${done.length ? `<label class="field">今回登録（予約サイトの名前 ⇔ レジの商品）</label>${done.map(row).join("")}` : ""}
+        ${ask.length ? `<label class="field">合わせられなかった（レジの商品設定で手入力してください。右は近い候補）</label>${ask.map(row).join("")}` : ""}
+        <div class="row-btns" style="margin-top:12px"><button class="btn pri" style="flex:1" onclick="closeModal()">閉じる</button></div>`);
+    } catch (e) { toast("予約サイトに接続できませんでした", null, 4000, true); }
+  };
+
   // ---------- 設定画面 ----------
   window.resCfgSave = async () => {
     const g = (id) => (document.getElementById(id) || {}).value || "";
@@ -187,6 +244,7 @@
       <label class="field">管理画面のパスコード</label><input class="inp" id="rs_pass" type="password" value="${esc(c.pass)}" />
       <label style="display:flex;gap:10px;align-items:center;margin-top:12px;font-weight:700"><input type="checkbox" id="rs_on" ${c.on ? "checked" : ""} style="width:22px;height:22px" />予約を取り込む</label>
       <div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="resCfgSave()">保存して接続確認</button><button class="btn" onclick="resTestSound()">🔔 音のテスト</button></div>
+      <div class="row-btns" style="margin-top:8px"><button class="btn" onclick="resAutoLink()">🔗 予約サイトの商品名と自動で合わせる</button></div>
       <div class="note" style="margin-top:8px">${!c.on ? "オフです。" : R.ok === true ? `接続OK（今日の予約 ${R.list.length}件）` : R.ok === false ? `<span style="color:#c0392b">接続エラー：${esc(R.msg)}</span>` : "確認中…"}　音は、営業開始時に一度画面をタップすると鳴るようになります。</div></div>`;
     return i < 0 ? base : base.slice(0, i + 6) + panel + base.slice(i + 6);
   };
