@@ -802,6 +802,7 @@ function editProduct(id) {
   const cats = categories();
   showModal(`<h3>${id ? "商品を編集" : "商品を追加"}</h3>
     <label class="field">商品名</label><input class="inp" id="pf_name" value="${esc(p.name)}" />
+    <label class="field">予約サイトでの正式名称（テイクアウト予約の商品名と違う時だけ。複数ある時は「、」で区切る）</label><input class="inp" id="pf_res" placeholder="例：特製出汁巻き玉子サンド" value="${esc(p.resNames || "")}" />
     <label class="field">カテゴリ（空欄＝トップに表示）</label><input class="inp" id="pf_cat" list="pf_cats" value="${esc(p.category)}" /><datalist id="pf_cats">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
     <label class="field">税率</label>
     <select class="inp" id="pf_rate" onchange="pfSync('rate')"><option value="10" ${Number(p.taxRate) === 10 ? "selected" : ""}>10%</option><option value="8" ${Number(p.taxRate) === 8 ? "selected" : ""}>8%（軽減）</option><option value="0" ${!Number(p.taxRate) ? "selected" : ""}>非課税・税なし</option></select>
@@ -826,7 +827,7 @@ function saveProduct() {
   if (!name) { toast("商品名を入れてください", null, 2000, true); return; }
   const id = window.__editId || uid();
   const data = { name, category: $("pf_cat").value.trim(), taxRate: Number($("pf_rate").value) || 0, priceIncl: Math.round(Number($("pf_incl").value) || 0),
-    cost: Math.round(Number($("pf_cost").value) || 0), sort: Number($("pf_sort").value) || 0, showCount: $("pf_show").checked, archived: false };
+    resNames: $("pf_res").value.trim(), cost: Math.round(Number($("pf_cost").value) || 0), sort: Number($("pf_sort").value) || 0, showCount: $("pf_show").checked, archived: false };
   if (!window.__editId) data.soldOutDate = "";
   Store.patch("products", id, data);
   closeModal();
