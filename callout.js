@@ -136,10 +136,18 @@
   }
   // 使えるマイクの一覧(許可前は名前が空のことがある)
   async function listMics() {
+    const get = async () => {
+      const ds = await navigator.mediaDevices.enumerateDevices();
+      return ds.filter((d) => d.kind === "audioinput");
+    };
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
-      const ds = await navigator.mediaDevices.enumerateDevices();
-      return ds.filter((d) => d.kind === "audioinput").map((d, i) => ({ id: d.deviceId, label: d.label || "マイク" + (i + 1) }));
+      let list = await get();
+      // マイクの許可を取る前は、iPad/iPhoneのSafariは名前も識別子も空で返す。一瞬だけマイクを開いて許可を取り、取り直す
+      if (!running && (!list.length || list.some((d) => !d.deviceId || !d.label))) {
+        try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((t) => t.stop()); list = await get(); } catch (e) {}
+      }
+      return list.filter((d) => d.deviceId).map((d, i) => ({ id: d.deviceId, label: d.label || "マイク" + (i + 1) }));
     } catch (e) { return []; }
   }
   async function start() {
