@@ -41,6 +41,7 @@ label.f { display:block; font-size:12px; color:var(--muted); margin:10px 0 3px; 
 <header><h1>🎤 声出し記録</h1><span id="devchip" style="font-size:12px;color:var(--muted)"></span></header>
 <div class="tabs" id="tabs"></div>
 <main id="main"></main>
+<audio id="clipPlayer" controls style="display:none"></audio>
 <script src="callout.js"></script>
 <script>
 const C = window.Callout;
@@ -51,7 +52,7 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": 
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
 
 function renderTabs() { $("tabs").innerHTML = TABS.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" onclick="go('${k}')">${l}</button>`).join(""); }
-function go(t) { tab = t; msg = err = ""; renderTabs(); render(); if (t === "set" && !(window.micList || []).length && micState !== "loading") loadMics(); if (t === "log") loadLog(); if (t === "days") loadMonth(); }
+function go(t) { tab = t; msg = err = ""; renderTabs(); render(); if (t === "log") loadLog(); if (t === "days") loadMonth(); if (t === "set" || t === "log") refreshClips().then(() => render()); }
 
 function meterHtml() {
   const lo = 30, hi = 100, c = C.cfg, pct = (v) => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
@@ -71,10 +72,10 @@ function render() {
           <button class="btn ${C.running ? "red" : ""}" id="startBtn" onclick="toggle()">${C.running ? "■ 計測を止める" : "🎤 計測を始める"}</button></div>
         ${meterHtml()}
         ${err ? `<div class="err">${esc(err)}</div>` : ""}
-        <p class="note">この画面（またはレジ画面）を開いたままにしてください。画面を消したり、別のアプリに切り替えると計測が止まります。音声は録音せず、大きさだけを見ています。</p>
+        <p class="note">この画面（またはレジ画面）を開いたままにしてください。画面を消したり、別のアプリに切り替えると計測が止まります。音声は常時は録音せず、大きさを見ています。${C.cfg.clip ? "声出しと判定した前後の数秒だけを、この端末の中に保存します（" + C.cfg.clipDays + "日で自動削除）。" : ""}</p>
       </div>
       <div class="card"><p class="h">今日の記録（この端末・新しい順）</p>
-        <table><thead><tr><th>時刻</th><th class="n">長さ</th><th class="n">最大dB</th><th>種別</th></tr></thead><tbody id="recent">${recentRows()}</tbody></table></div>`;
+        <table><thead><tr><th>時刻</th><th class="n">長さ</th><th class="n">最大dB</th><th>種別</th><th></th></tr></thead><tbody id="recent">${recentRows()}</tbody></table></div>`;
     updateLevel();
   } else if (tab === "log") {
     const live = logRows.filter((e) => !e.off), call = live.filter((e) => e.type === "call");
@@ -92,7 +93,7 @@ function render() {
       <div class="card"><p class="h">1回ずつの記録</p>
         <table><thead><tr><th>時刻</th><th class="n">長さ</th><th class="n">最大dB</th><th>種別</th><th></th></tr></thead><tbody>
         ${logRows.length ? logRows.map((e, i) => `<tr class="${e.off ? "off" : ""}"><td>${e.t.slice(0, 8)}</td><td class="n">${e.manual ? "-" : e.dur + "秒"}</td><td class="n">${e.manual ? "-" : e.peak}</td><td>${tag(e)}${e.unsent ? " <span class='note'>未送信</span>" : ""}</td>
-          <td class="n">${e.unsent ? "" : `<button class="btn gray sm" onclick="toggleOff(${i})">${e.off ? "戻す" : "取り消し"}</button>`}</td></tr>`).join("") : `<tr><td colspan="5" class="note">この日の記録はありません</td></tr>`}
+          <td class="n">${playBtn(e)}${e.unsent ? "" : `<button class="btn gray sm" onclick="toggleOff(${i})">${e.off ? "戻す" : "取り消し"}</button>`}</td></tr>`).join("") : `<tr><td colspan="5" class="note">この日の記録はありません</td></tr>`}
         </tbody></table>
         <p class="note">数えすぎた分は「取り消し」、数え漏れは下で追加できます。</p>
         <div class="row" style="margin-top:8px"><input type="time" id="manT" value="12:00" style="width:140px"><button class="btn sm" onclick="addMan()">＋ 呼び込み1回を追加</button></div>
@@ -115,13 +116,17 @@ function render() {
         <label class="f">長すぎる声（秒）— これ以上続いたら「その他(レジ・雑談)」で数えない</label><input type="number" step="0.5" id="s_max" value="${c.maxSec}">
         <label class="f">途切れても同じ1回とみなす間隔（秒）</label><input type="number" step="0.1" id="s_hang" value="${c.hang}">
         <label class="f">この端末の名前（例：レジ）</label><input type="text" id="s_place" value="${esc(c.place)}">
-        <label class="f">音楽との共存（Bluetoothの音楽が消えるとき）</label>
-        <select id="s_mix"><option value="pr" ${c.mix === "pr" ? "selected" : ""}>方法A：通話・録音用に指定（おすすめ）</option><option value="ambient" ${c.mix === "ambient" ? "selected" : ""}>方法B：他の音と混ぜる指定</option><option value="off" ${c.mix === "off" ? "selected" : ""}>何もしない（以前と同じ）</option></select>
-        <label class="f">使うマイク（Bluetoothをつないだまま音楽を止めたくない時は、iPad本体のマイクを選ぶ）</label>
-        <select id="s_mic"><option value="">自動（端末まかせ）</option>${(window.micList || []).map((d) => `<option value="${esc(d.id)}" ${c.mic === d.id ? "selected" : ""}>${esc(d.label)}</option>`).join("")}</select>
-        <div class="row" style="margin-top:6px"><button class="btn gray sm" onclick="loadMics()">マイク一覧を読み込む</button><span class="note" style="margin:0">${micState === "loading" ? "読み込み中…" : (window.micList || []).length ? (window.micList.length + "件見つかりました" + (window.micList.length === 1 ? "（1つだけのときは、iPadが自動で決めていて、アプリからは切り替えられません）" : "")) : micState === "done" ? "マイクが見つかりませんでした（マイクの許可を確認してください）" : ""}</span></div>
-        <p class="note">変えたあとは、計測をいったん止めて、もう一度始めてください。</p>
         <div class="row" style="margin-top:12px"><button class="btn" onclick="saveSet()">保存</button></div>${msg ? `<div class="ok">${esc(msg)}</div>` : ""}</div>
+      <div class="card"><p class="h">🔊 声出しの前後の音声を保存</p>
+        <p class="note" style="margin-top:0">声出しと判定した瞬間の前後だけを短く保存します。数えた回数が合っているかを、あとで聞いて確かめるためのものです。音声はこの端末の中にだけ保存し、期限を過ぎると自動で消します（他の端末では聞けません）。</p>
+        <label class="f" style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="s_clip" ${c.clip ? "checked" : ""} style="width:22px;height:22px"> 声出しの前後の音声を保存する</label>
+        <label class="f" style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="s_cliplong" ${c.clipLong ? "checked" : ""} style="width:22px;height:22px"> 5秒以上の長い声（レジ・雑談と判定したもの）も保存する</label>
+        <label class="f">声の前に残す長さ（秒）</label><input type="number" step="0.5" id="s_pre" value="${c.clipPre}">
+        <label class="f">声のあとに残す長さ（秒）</label><input type="number" step="0.5" id="s_post" value="${c.clipPost}">
+        <label class="f">保存する日数（これを過ぎると自動で消す）</label><input type="number" step="1" id="s_days" value="${c.clipDays}">
+        <div class="note" id="clipStat">${clipStat}</div>
+        <div class="row" style="margin-top:8px"><button class="btn" onclick="saveClip()">保存</button><button class="btn gray" onclick="clearClips()">保存した音声をすべて削除</button></div>
+        <p class="note">⚠ お客様やスタッフの声が入る可能性があります。録音していることを、店内に掲示するなどして知らせてください。</p></div>
       <div class="card"><p class="h">大きさの合わせ込み（最初に1回）</p>
         <p class="note" style="margin-top:0">iPadのマイクでは、dBの絶対値が正確には出ません。いつもの呼び込みの声を出して、その大きさを「${c.thr}dB」として登録します。</p>
         <ol class="note" style="padding-left:18px"><li>騒音計のアプリを別の端末で開き、${c.thr}dBになる大きさを確かめます。</li><li>「合わせ込みを始める」を押し、6秒間、その大きさで「いらっしゃいませ」を繰り返します。</li></ol>
@@ -133,9 +138,30 @@ function render() {
     updateLevel();
   }
 }
+let clipSet = new Set(), clipStat = "", playing = "";
+const playBtn = (e) => (clipSet.has(e.id) ? `<button class="btn gray sm" onclick="playClip('${e.id}')">${playing === e.id ? "再生中…" : "▶ 聞く"}</button> ` : "");
+async function refreshClips() {
+  clipSet = await C.clipIds();
+  const st = await C.clipStats();
+  clipStat = st.error ? "この端末では音声の保存を使えません。" : `保存中の音声：${st.count}件（約${(st.bytes / 1048576).toFixed(1)}MB）`;
+}
+async function playClip(id) {
+  const a = $("clipPlayer"); if (!a) return;
+  const u = await C.clipUrl(id); if (!u) { err = "この音声は、この端末にありません（期限切れか、別の端末の記録です）。"; render(); return; }
+  playing = id; a.src = u; a.onended = () => { playing = ""; render(); }; try { await a.play(); } catch (e) {} render();
+}
+function saveClip() {
+  const n = (id, d, min) => { const v = Number($(id).value); return Number.isFinite(v) && v >= (min || 0) ? v : d; };
+  C.saveCfg({ clip: $("s_clip").checked, clipLong: $("s_cliplong").checked, clipPre: n("s_pre", 3), clipPost: n("s_post", 3), clipDays: Math.max(1, Math.round(n("s_days", 7, 1))) });
+  C.clipPrune().then(() => refreshClips()).then(() => { msg = C.running ? "保存しました（計測をいったん止めて、もう一度始めると反映されます）" : "保存しました"; render(); });
+}
+async function clearClips() {
+  if (!confirm("保存した音声をすべて削除します。よろしいですか？")) return;
+  await C.clipClear(); await refreshClips(); msg = "削除しました"; render();
+}
 function recentRows() {
   const ev = C.todayStats().events.slice().reverse().slice(0, 12);
-  return ev.length ? ev.map((e) => `<tr class="${e.off ? "off" : ""}"><td>${e.t}</td><td class="n">${e.manual ? "-" : e.dur + "秒"}</td><td class="n">${e.manual ? "-" : e.peak}</td><td>${tag(e)}</td></tr>`).join("") : `<tr><td colspan="4" class="note">まだ記録がありません</td></tr>`;
+  return ev.length ? ev.map((e) => `<tr class="${e.off ? "off" : ""}"><td>${e.t}</td><td class="n">${e.manual ? "-" : e.dur + "秒"}</td><td class="n">${e.manual ? "-" : e.peak}</td><td>${tag(e)}</td><td class="n">${playBtn(e)}</td></tr>`).join("") : `<tr><td colspan="5" class="note">まだ記録がありません</td></tr>`;
 }
 function updateLevel() {
   const b = $("mbar"), l = $("mlbl"); if (!b) return;
@@ -164,11 +190,9 @@ async function addMan() {
   try { await C.addManual(logDate, $("manT").value || "12:00"); msg = "1回追加しました"; await loadLog(); return; } catch (x) { err = "保存できませんでした。もう一度お試しください。"; }
   render();
 }
-let micState = "";
-async function loadMics() { micState = "loading"; render(); window.micList = await C.listMics(); micState = "done"; render(); }
 function saveSet() {
   const n = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v > 0 ? v : d; };
-  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim(), mix: $("s_mix").value, mic: $("s_mic").value });
+  C.saveCfg({ thr: n("s_thr", 70), minSec: n("s_min", 0.5), maxSec: n("s_max", 5), hang: n("s_hang", 0.4), place: $("s_place").value.trim() });
   msg = "保存しました"; render();
 }
 async function doCalib() {
@@ -182,10 +206,11 @@ let lastRender = 0;
 C.on((type, data) => {
   if (type === "level") { updateLevel(); return; }
   if (type === "error") { err = data; render(); return; }
+  if (type === "clip") { refreshClips().then(() => render()); return; }
   if (tab === "measure" || type === "state" || type === "cfg") { const n = Date.now(); if (type === "event" || type === "state" || type === "sync" || type === "saved" || type === "saveError" || n - lastRender > 500) { lastRender = n; if (!(tab === "set" && calibBusy)) render(); } }
 });
 $("devchip").textContent = "端末 " + C.dev;
-renderTabs(); render(); C.syncToday();
+renderTabs(); render(); C.syncToday(); refreshClips().then(() => render());
 </script>
 </body>
 </html>
