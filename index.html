@@ -99,6 +99,7 @@ button { font-family: inherit; cursor: pointer; }
 .ocard .tkb.part { background: #e0a21b; }
 .ocard .it.tk .nm2 { color: #c2580a; }
 .ocard .it .tq { display: block; font-size: 12px; color: #c2580a; font-weight: 800; }
+.ocard.late15 .oh { background: #fff0c9; }
 .ocard.late25 { border: 2px solid #c0392b; } .ocard.late25 .oh { background: #f8c9c4; }
 .ocard .brow { display: flex; gap: 6px; margin: 8px; } .ocard .brow .served { margin: 0; flex: 1; }
 .ocard .editbtn { border: 1px solid var(--blue); background: #fff; color: var(--blue-d); border-radius: 10px; font-size: 14px; font-weight: 800; padding: 0 12px; }
@@ -551,7 +552,7 @@ function viewBoard() {
     const el = Math.floor((now - o.paidAt) / 60000);
     const tk = o.take === "all" ? "tk-all" : o.take === "part" ? "tk-part" : "";
     const edited = o.editedAt && now - o.editedAt < 20 * 60000;
-    return `<div class="ocard ${tk} ${el >= 25 ? "late late25" : el >= 20 ? "late" : ""}">
+    return `<div class="ocard ${tk} ${el >= 25 ? "late late25" : el >= 20 ? "late" : el >= 15 ? "late15" : ""}">
       <div class="oh"><div class="no">${esc(o.no)}${tk ? (o.take === "all" ? '<span class="tkb">🥡 持ち帰り</span>' : '<span class="tkb part">🥡 一部</span>') : ""}${edited ? '<span class="edtag">✏ 変更あり</span>' : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
         <div class="meta"><span>${hm(o.paidAt)} ／ ${o.guests}名</span><span>${el}分</span></div></div>
       <div class="items">${(o.items || []).map((it) => `<div class="it ${it.to ? "tk" : ""}"><span class="nm2">${esc(it.name)}${o.take === "part" && it.to ? `<span class="tq">🥡 持ち帰り ${it.to}${it.to < it.qty ? "／店内 " + (it.qty - it.to) : ""}</span>` : ""}</span><span class="q">×${it.qty}</span></div>`).join("")}</div>
