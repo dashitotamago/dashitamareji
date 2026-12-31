@@ -146,14 +146,22 @@
   // ---------- 計算 ----------
   function calc() {
     const f = C.f, orders = dayOrders(C.date);
-    let sales = 0, excl = 0, profit = 0, servSum = 0, servCnt = 0, over20 = 0;
+    let sales = 0, excl = 0, profit = 0, servSum = 0, servCnt = 0, over20 = 0, over15 = 0;
+    const late25 = [], nowMs = Date.now();
     const by = { cash: 0, card: 0, paypay: 0 };
     const prod = {};
     orders.forEach((o) => {
       const t = orderTotals(o);
-      sales += t.incl; excl += t.excl; profit += t.excl - t.cost; by[o.method] = (by[o.method] || 0) + t.incl;
+      sales += t.incl; excl += t.excl; profit += t.excl - t.cost;
+      const pb = payBy(o); Object.keys(pb).forEach((k) => { by[k] = (by[k] || 0) + pb[k]; });
       (o.items || []).forEach((i) => { prod[i.name] = (prod[i.name] || 0) + i.qty; });
-      if (o.servedAt) { const m = (o.servedAt - o.paidAt) / 60000; servSum += m; servCnt++; if (m >= 20) over20++; }
+      if (o.servedAt && !o.pre) { servSum += (o.servedAt - o.paidAt) / 60000; servCnt++; }
+      const w = waitMin(o, nowMs); // 会計から提供まで(未提供の注文は、いま待っている時間)
+      if (w != null) {
+        if (w >= 15) over15++;
+        if (w >= 20) over20++;
+        if (w >= 25) late25.push({ id: o.id, no: o.no, min: Math.floor(w), at: o.paidAt, items: (o.items || []).map((i) => i.name + "×" + i.qty).join("、"), pending: !o.servedAt });
+      }
     });
     const autoRows = Object.keys(prod).sort((a, b) => prod[b] - prod[a]).map((k) => ({ name: k, qty: prod[k] }));
     const rows = autoRows;
@@ -186,7 +194,7 @@
       bud = { excl, hours, labor, rate: excl > 0 ? labor / excl * 100 : 0, budget: RegBudget.effectiveBudget(), breakdown: RegBudget.budgetBreakdownText(), u: RegBudget.unitInfo(), monthBudget: RegBudget.state.monthBudget, wage: RegBudget.state.avgWage, list: RegBudget.cumulativeStaffList() };
     }
     return { orders, sales, excl, profit: profitFinal, profitAuto, by, cash, cashAuto, barEntered, barUsed, barAdd, autoRows, rows, sand, drink, bankD, restD, bank, rest, left, right, diff, cumBefore, cumIncl, cumDet, cumAfter,
-      avgServe: servCnt ? servSum / servCnt : null, over20, bud, bar: n0(f.bar), cumBeforeRaw: cumBefore };
+      avgServe: servCnt ? servSum / servCnt : null, over15, over20, over25: late25.length, late25: late25.sort((a, b) => a.at - b.at), bud, bar: n0(f.bar), cumBeforeRaw: cumBefore };
   }
   const detLines = (m) => { const k = DENOMS.filter((d) => m[d]); return k.length ? k.map((d) => `${DNAME[d]} ${m[d]}枚`).join("、") : "なし"; };
   const isDepositDay = () => { const w = dinfo(C.date).dow; return w === 1 || w === 5; };
@@ -214,7 +222,9 @@
       if (b.list.length) { L.push("【出勤者】"); b.list.forEach((x) => L.push(`${x.name}：${r2(x.hours)}時間`)); }
       L.push(`人件費率：${b.rate.toFixed(1)}%`);
     }
-    L.push(`20分オーバー　${r.over20}件`, `累計呼び込み回数(77db以上)　${callN()}回`, "欠品商品");
+    L.push(`15分オーバー　${r.over15}件`, `20分オーバー　${r.over20}件`, `25分オーバー　${r.over25}件`);
+    r.late25.forEach((x) => L.push(`　・${x.no}（${hm(x.at)}会計・${x.min}分${x.pending ? "・未提供" : ""}）理由：${String((f.lateReasons || {})[x.id] || "").trim() || "（未入力）"}`));
+    L.push(`累計呼び込み回数(77db以上)　${callN()}回`, "欠品商品");
     if (soldText().trim()) L.push(soldText().trim());
     if (f.note && f.note.trim()) L.push("", f.note.trim());
     return L.join("\n");
@@ -324,6 +334,8 @@
     if (!r.rows.some((x) => String(x.name || "").trim() && n0(x.qty) > 0)) m.push("商品点数（名前と数量の入った行を1つ以上）");
     if (!f.bag0 || !f.bag1) m.push("袋の確認");
     if (r.diff !== 0 && !DIFF_CHECKS.every((_, i) => f["dc" + i])) m.push("差異が出たときの確認項目");
+    const noWhy = r.late25.filter((x) => !String((f.lateReasons || {})[x.id] || "").trim()).length;
+    if (noWhy) m.push(`25分以上かかった注文の理由（あと${noWhy}件）`);
     return m;
   }
   function sMiss(r) {
@@ -331,6 +343,14 @@
     return m.length ? `<div class="warn">保存するには次が必要です：${m.join("、")}</div>` : "";
   }
   function sText(r) { return esc(reportText(r)); }
+  function sLate(r) {
+    if (!r.late25.length) return `<div class="sub" style="color:#2F6F4E;font-weight:700">✓ 25分以上かかった注文はありません。</div>`;
+    return `<div class="warn">⚠ 25分以上かかった注文が ${r.late25.length}件 あります。それぞれ理由を入力してください（入力しないと保存できません）。</div>` + r.late25.map((x) => {
+      const v = (C.f.lateReasons || {})[x.id] || "";
+      return `<div class="box"><div class="t"><span>${esc(x.no)}　${hm(x.at)}会計</span><span class="ng">${x.min}分${x.pending ? "（未提供）" : ""}</span></div><div class="sub">${esc(x.items)}</div>
+        <textarea class="in l" style="height:56px;margin-top:6px" placeholder="例：サンドの仕込み切れ／団体で注文が重なった" oninput="clLate('${x.id}',this.value)">${esc(v)}</textarea></div>`;
+    }).join("");
+  }
 
   // ---------- 画面更新(入力中のフォームは作り直さない) ----------
   function refresh() {
@@ -338,6 +358,7 @@
     const set = (id, h) => { const e = $c(id); if (e) e.innerHTML = h; };
     set("s-sales", sSales(r)); set("s-prodrows", sProdRows(r)); set("s-bd", sBd(r)); set("s-diff", sDiff(r)); set("s-cum", sCum(r)); set("s-ratio", sRatio(r)); set("s-bud", sBud(r)); set("s-exch", sExch(r)); set("s-miss", sMiss(r)); set("s-text", sText(r));
     set("s-hsum", sHsum());
+    const sig = r.late25.map((x) => x.id).join(","); if (sig !== C.lateSig) { C.lateSig = sig; set("s-late", sLate(r)); } // 入力中の欄は作り直さない
     const sb = $c("s-save"); if (sb) sb.disabled = missing(r).length > 0;
     const a = $c("tb"), b = $c("tr"); if (a) a.textContent = yen(r.bank); if (b) b.textContent = yen(r.rest);
     const sv = $c("s-save"); if (sv) sv.textContent = C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存";
@@ -356,6 +377,7 @@
   window.clStaff = (i, k, v) => { C.f.staffHours[i][k] = v; C.saved = false; refresh(); };
   window.clStaffAdd = () => { C.f.staffHours.push({ name: "", hours: "" }); $c("s-staff").innerHTML = sStaff(); };
   window.clStaffDel = (i) => { C.f.staffHours.splice(i, 1); $c("s-staff").innerHTML = sStaff(); refresh(); };
+  window.clLate = (id, v) => { C.f.lateReasons = C.f.lateReasons || {}; C.f.lateReasons[id] = v; C.saved = false; refresh(); };
   window.clWage = (v) => { if (window.RegBudget) { RegBudget.state.avgWage = Number(v) || 0; C.saved = false; refresh(); } };
   window.clWageSave = () => { if (window.RegBudget) rawSet("regAvgWage", RegBudget.state.avgWage); /* レジ締め専用(定時報告の平均時給とは別) */ };
   window.clPrevRest = (v) => { C.prev.rest = n0(v); C.saved = false; refresh(); };
@@ -376,7 +398,7 @@
     lsSet("reg_lastRest", String(r.rest));
     if (r.bud && C.bud.ok) {
       const b = r.bud, u = b.u, ex = C.bud.existing || {};
-      const rep = { ...ex, sales: Math.round(b.excl), overCount: String(r.over20), callOutCount: String(callN()),
+      const rep = { ...ex, sales: Math.round(b.excl), over15Count: String(r.over15), overCount: String(r.over20), over25Count: String(r.over25), callOutCount: String(callN()),
         missingItems: soldText(), staffHours: (C.f.staffHours || []).filter((x) => x.name).map((x) => ({ name: x.name, hours: String(x.hours === "" ? 0 : x.hours) })), source: "register" };
       if (b.excl > 0 && b.budget > 0) {
         rep.final = { sales: Math.round(b.excl), budget: b.budget, hours: r2(b.hours), labor: Math.round(b.labor), plannedHours: u.planned, budgetPlanned: b.budget, budgetActual: Math.round(u.hours * u.budgetUnit),
@@ -421,7 +443,7 @@
       const cl = syncCl;
       if (!cl || cl.excl == null) return;
       let incl = 0, excl = 0, profit = 0, cash = 0; const mb = { cash: 0, card: 0, paypay: 0 };
-      state.orders.filter((o) => !o.voided).forEach((o) => { const t = orderTotals(o); incl += t.incl; excl += t.excl; profit += t.excl - t.cost; if (o.method === "cash") cash += t.incl; mb[o.method] = (mb[o.method] || 0) + t.incl; });
+      state.orders.filter((o) => !o.voided).forEach((o) => { const t = orderTotals(o); incl += t.incl; excl += t.excl; profit += t.excl - t.cost; const pb = payBy(o); cash += pb.cash || 0; Object.keys(pb).forEach((k) => { mb[k] = (mb[k] || 0) + pb[k]; }); });
       const cb = cl.by || { cash: cl.cashSales || 0, card: 0, paypay: 0 };
       const post = { incl: incl - (cl.sales || 0), excl: excl - (cl.excl || 0), profit: Math.round(profit - (cl.profit || 0)), cash: cash - (cl.cashSales || 0), card: (mb.card || 0) - (cb.card || 0), paypay: (mb.paypay || 0) - (cb.paypay || 0) };
       const old = cl.post || { incl: 0, excl: 0, profit: 0, cash: 0, card: 0, paypay: 0 };
@@ -488,13 +510,17 @@
         </div>
         <div id="s-bud" style="margin-top:8px">${sBud(r)}</div></div>
       <div class="card"><h2>報告項目</h2>
-        <div class="row"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
+        <div class="row"><span class="lab">15分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over15}件</b></div>
+        <div class="row dash"><span class="lab">20分オーバー（件）<br><span class="sub">会計から提供済までの時間から自動</span></span><b class="big" style="font-size:20px">${r.over20}件</b></div>
+        <div class="row dash"><span class="lab">25分オーバー（件）<br><span class="sub">25分以上は、下の「遅れの理由」の入力が必要です</span></span><b class="big" style="font-size:20px;${r.over25 ? "color:#B5541E" : ""}">${r.over25}件</b></div>
         <div class="row dash"><span class="lab">累計呼び込み回数(77db以上)<br><span class="sub">🎤 声出し記録から自動入力（変更はできません。訂正は声出し記録サイトで）</span></span><span id="s-call" style="text-align:right">${sCall()}</span></div>
         <div class="row dash"><span class="lab">欠品商品<br><span class="sub">売切設定から自動</span></span><b style="font-size:16px;text-align:right;white-space:pre-wrap">${esc(soldText() || "なし")}</b></div>
         <div class="sub" style="margin-top:8px">特記事項</div><textarea class="in l" style="height:60px;margin-top:4px" placeholder="メモ" oninput="clSet('note',this.value)">${esc(f.note || "")}</textarea></div>
+      <div class="card"><h2>25分以上の遅れの理由 <span>クローズ時に入力</span></h2><div id="s-late">${(C.lateSig = r.late25.map((x) => x.id).join(","), sLate(r))}</div></div>
       <div id="s-miss">${sMiss(r)}</div>
       <button class="btn1" id="s-save" style="font-size:18px;padding:18px" ${missing(r).length ? "disabled" : ""} onclick="clSave()">${C.saved ? "✓ 保存済み（もう一度保存する）" : "本日の報告を保存"}</button>
-      <div class="card" style="margin-top:14px"><h2>LINE報告用テキスト <span>長押しで選択してコピーできます</span></h2><div id="s-text" style="white-space:pre-wrap;font-size:14px;line-height:1.7;user-select:text;-webkit-user-select:text">${sText(r)}</div></div>
+      <button class="btn4" style="margin-top:10px;font-size:16px;padding:15px" onclick="clCopy()">📋 クローズ報告をコピー（LINE用）</button>
+      <div class="card" style="margin-top:14px"><h2>LINE報告用テキスト <span>下のボタンでコピーできます</span></h2><div id="s-text" style="white-space:pre-wrap;font-size:14px;line-height:1.7;user-select:text;-webkit-user-select:text">${sText(r)}</div><button class="btn4" style="margin-top:10px" onclick="clCopy()">📋 コピーする</button></div>
       <div style="height:30px"></div>
     </div></div>`;
   };
