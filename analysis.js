@@ -23,11 +23,11 @@
     live.forEach((o) => {
       const t = orderTotals(o);
       d.sales += t.incl; d.excl += t.excl; d.profit += t.excl - t.cost; d.guests += num(o.guests); d.qty += t.qty;
-      d.by[o.method] = (d.by[o.method] || 0) + t.incl;
+      { const pb = payBy(o); Object.keys(pb).forEach((k) => { d.by[k] = (d.by[k] || 0) + pb[k]; }); }
       (o.items || []).forEach((i) => { const it = items[i.name] || (items[i.name] = { n: i.name, q: 0, s: 0 }); it.q += i.qty; it.s += i.unitIncl * i.qty; });
       const h = String(new Date(o.paidAt).getHours());
       const hh = d.hours[h] || (d.hours[h] = { s: 0, c: 0, g: 0 }); hh.s += t.incl; hh.c += 1; hh.g += num(o.guests);
-      if (o.servedAt) {
+      if (o.servedAt && !o.pre) { // 予約を先に提供した注文は、提供時間の集計に入れない
         const m = Math.max(0, (o.servedAt - o.paidAt) / 60000);
         d.serve.sum += m; d.serve.cnt++; if (m > d.serve.max) d.serve.max = m; if (m >= 20) d.serve.over20++;
         d.serve.buckets[m < 5 ? 0 : m < 10 ? 1 : m < 15 ? 2 : m < 20 ? 3 : 4]++;
