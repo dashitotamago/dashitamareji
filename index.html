@@ -589,7 +589,10 @@ function viewBoard() {
 function serve(id) {
   const o = state.orders.find((x) => x.id === id);
   if (!o) return;
-  Store.patch("orders", id, { servedAt: Date.now() });
+  const sp = { servedAt: Date.now() };
+  // 提供済にした時にコーヒーの杯数を数える(フィルター清掃のお知らせ)。「戻す」→再度提供済でも二重に数えない
+  try { if (!o.cupsCounted && window.regOnOrder) { window.regOnOrder(o.items); sp.cupsCounted = true; } } catch (e) {}
+  Store.patch("orders", id, sp);
   state.lastServed = id;
   toast(`${o.no} を提供済にしました`, { label: "元に戻す", fn: () => { Store.patch("orders", id, { servedAt: null }); } }, 6000);
 }
@@ -782,7 +785,6 @@ function applyEdit(pay) {
   const edits = (o0.edits || []).concat([{ at: now, from: d.origTotal, to: tot, diff, m: pay.method || "", before: (o0.items || []).map((i) => ({ name: i.name, qty: i.qty })) }]);
   const added = itemDiff(d.origItems, items).filter((x) => x.d > 0).map((x) => ({ name: x.name, qty: x.d }));
   Store.patch("orders", d.editId, { items, take: takeOf(items), guests: d.guests, memo: String(d.memo || "").trim(), total: tot, pays, edits, editedAt: now });
-  try { if (added.length && window.regOnOrder) window.regOnOrder(added); } catch (e) {}
   state.draft = null; state.view = "board"; render();
   const lab = { cash: "現金", card: "クレカ", paypay: "PayPay" }[pay.method] || "";
   toast(`${o0.no} の変更を反映しました${pay.amount > 0 ? `（追加 ${yen(pay.amount)} を${lab}で会計）` : pay.amount < 0 ? `（${yen(-pay.amount)} を${lab}で返金）` : ""}`, null, 4500);
@@ -807,7 +809,7 @@ function confirmPay() {
     paidAt: Date.now(), servedAt: d.resServedAt || null, pre: !!d.resServedAt, voided: false, voidedAt: null, source: "pos",
   };
   Store.set("orders", id, o);
-  try { if (window.regOnOrder) window.regOnOrder(o.items); } catch (e) {}
+  try { if (o.servedAt && window.regOnOrder) { window.regOnOrder(o.items); Store.patch("orders", id, { cupsCounted: true }); } } catch (e) {} // 予約を先に提供した注文は、会計時に数える
   state.draft = null;
   state.view = "board"; render();
   toast(`会計完了 ${o.no}　${yen(tot)}${p.method === "cash" ? `（お釣り ${yen(o.change)}）` : ""}`, null, 3500);
