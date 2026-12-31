@@ -18,7 +18,7 @@
   function buildDaily(date, orders) {
     const live = (orders || []).filter((o) => !o.voided);
     const d = { date, sales: 0, excl: 0, profit: 0, count: live.length, guests: 0, qty: 0, by: { cash: 0, card: 0, paypay: 0 },
-      hours: {}, hourServe: {}, serve: { sum: 0, cnt: 0, max: 0, over20: 0, buckets: [0, 0, 0, 0, 0] } };
+      hours: {}, hourServe: {}, serve: { sum: 0, cnt: 0, max: 0, over20: 0, buckets: [0, 0, 0, 0, 0], list: [] } };
     const items = {};
     live.forEach((o) => {
       const t = orderTotals(o);
@@ -26,10 +26,12 @@
       { const pb = payBy(o); Object.keys(pb).forEach((k) => { d.by[k] = (d.by[k] || 0) + pb[k]; }); }
       (o.items || []).forEach((i) => { const it = items[i.name] || (items[i.name] = { n: i.name, q: 0, s: 0 }); it.q += i.qty; it.s += i.unitIncl * i.qty; });
       const h = String(new Date(o.paidAt).getHours());
-      const hh = d.hours[h] || (d.hours[h] = { s: 0, c: 0, g: 0 }); hh.s += t.incl; hh.c += 1; hh.g += num(o.guests);
+      const hh = d.hours[h] || (d.hours[h] = { s: 0, c: 0, g: 0, sd: 0 }); hh.s += t.incl; hh.c += 1; hh.g += num(o.guests);
+      const kd = window.regKind || ((n) => { const p = state.products.find((x) => x.name === n); return p && p.category === "サンド" ? "sand" : ""; });
+      (o.items || []).forEach((i) => { if (kd(i.name) === "sand") hh.sd += num(i.qty); }); // 時間帯ごとのサンド個数
       if (o.servedAt && !o.pre) { // 予約を先に提供した注文は、提供時間の集計に入れない
         const m = Math.max(0, (o.servedAt - o.paidAt) / 60000);
-        d.serve.sum += m; d.serve.cnt++; if (m > d.serve.max) d.serve.max = m; if (m >= 20) d.serve.over20++;
+        d.serve.sum += m; d.serve.cnt++; d.serve.list.push(Math.round(m * 10) / 10); if (m > d.serve.max) d.serve.max = m; if (m >= 20) d.serve.over20++;
         d.serve.buckets[m < 5 ? 0 : m < 10 ? 1 : m < 15 ? 2 : m < 20 ? 3 : 4]++;
         const hs = d.hourServe[h] || (d.hourServe[h] = { sum: 0, cnt: 0 }); hs.sum += m; hs.cnt++;
       }
@@ -219,9 +221,9 @@
       const hs = []; for (let h = lo; h <= hi; h++) hs.push(h);
       const g = (h) => (d.hours && d.hours[h]) || { s: 0, c: 0, g: 0 };
       const sv = (h) => { const x = d.hourServe && d.hourServe[h]; return x && x.cnt ? (x.sum / x.cnt).toFixed(1) + "分" : "-"; };
-      return hdr(ctl) + cards([["売上合計", yen(d.sales)], ["会計数", d.count + "件"], ["客数", d.guests + "名"], ["いちばん売れた時間帯", (() => { let b = lo; hs.forEach((h) => { if (g(h).s > g(b).s) b = h; }); return `${b}時台`; })()]])
+      return hdr(ctl) + cards([["売上合計", yen(d.sales)], ["会計数", d.count + "件"], ["客数", d.guests + "名"], ["サンド", hs.some((h) => g(h).sd == null) ? "-" : hs.reduce((a, h) => a + g(h).sd, 0) + "個"], ["いちばん売れた時間帯", (() => { let b = lo; hs.forEach((h) => { if (g(h).s > g(b).s) b = h; }); return `${b}時台`; })()]])
         + `<div class="an-box"><div class="an-ttl">1時間ごとの売上（${d.date}）</div>${chart({ labels: hs.map((h) => h + "時"), bars: hs.map((h) => g(h).s), line: hs.map((h) => g(h).c), barName: "売上", lineName: "会計数", yFmt: fmt, tip: (v) => yen(v), lineTip: (v) => v + "件" })}</div>`
-        + `<div class="an-box"><div class="an-sc"><table class="an-t"><tr><th>時間帯</th><th>売上</th><th>割合</th><th>会計数</th><th>客数</th><th>平均提供時間</th></tr>${hs.map((h) => `<tr><td>${h}:00〜${h}:59</td><td>${yen(g(h).s)}</td><td>${(div(g(h).s, d.sales) * 100).toFixed(1)}%</td><td>${g(h).c}</td><td>${g(h).g}</td><td>${sv(h)}</td></tr>`).join("")}</table></div></div>`;
+        + `<div class="an-box"><div class="an-sc"><table class="an-t"><tr><th>時間帯</th><th>売上</th><th>割合</th><th>会計数</th><th>客数</th><th>サンド</th><th>平均提供時間</th></tr>${hs.map((h) => `<tr><td>${h}:00〜${h}:59</td><td>${yen(g(h).s)}</td><td>${(div(g(h).s, d.sales) * 100).toFixed(1)}%</td><td>${g(h).c}</td><td>${g(h).g}</td><td>${g(h).sd == null ? "-" : g(h).sd + "個"}</td><td>${sv(h)}</td></tr>`).join("")}</table></div></div>`;
     }
     let ds = A.docs.filter((d) => d.count > 0);
     if (t.split === "weekday") ds = ds.filter((d) => !isHol(d.date)); else if (t.split === "holiday") ds = ds.filter((d) => isHol(d.date));
@@ -232,10 +234,11 @@
     const totAvg = hs.reduce((a, h) => a + avg(h, "s"), 0);
     return hdr(ctl) + cards([["営業日数", ds.length + "日"], ["1日あたり平均売上", yen(div(ds.reduce((a, d) => a + d.sales, 0), ds.length))], ["1日あたり平均会計数", (ds.reduce((a, d) => a + d.count, 0) / ds.length).toFixed(1) + "件"]])
       + `<div class="an-box"><div class="an-ttl">時間帯別の平均売上（1日あたり）</div>${chart({ labels: hs.map((h) => h + "時"), bars: hs.map((h) => avg(h, "s")), line: hs.map((h) => avg(h, "c")), barName: "平均売上", lineName: "平均会計数", yFmt: fmt, tip: (v) => yen(v), lineTip: (v) => v.toFixed(1) + "件" })}</div>`
-      + `<div class="an-box"><div class="an-sc"><table class="an-t"><tr><th>時間帯</th><th>平均売上</th><th>割合</th><th>平均会計数</th><th>平均客数</th></tr>${hs.map((h) => `<tr><td>${h}:00〜${h}:59</td><td>${yen(avg(h, "s"))}</td><td>${(div(avg(h, "s"), totAvg) * 100).toFixed(1)}%</td><td>${avg(h, "c").toFixed(1)}</td><td>${avg(h, "g").toFixed(1)}</td></tr>`).join("")}</table></div></div>`;
+      + `<div class="an-box"><div class="an-sc"><table class="an-t"><tr><th>時間帯</th><th>平均売上</th><th>割合</th><th>平均会計数</th><th>平均客数</th><th>平均サンド</th></tr>${hs.map((h) => `<tr><td>${h}:00〜${h}:59</td><td>${yen(avg(h, "s"))}</td><td>${(div(avg(h, "s"), totAvg) * 100).toFixed(1)}%</td><td>${avg(h, "c").toFixed(1)}</td><td>${avg(h, "g").toFixed(1)}</td><td>${avg(h, "sd").toFixed(1)}個</td></tr>`).join("")}</table></div></div>`;
   }
 
   // ---------- 提供時間 ----------
+  const median = (a) => { if (!a.length) return null; const x = a.slice().sort((p, q) => p - q), n = x.length; return n % 2 ? x[(n - 1) / 2] : (x[n / 2 - 1] + x[n / 2]) / 2; };
   function tabServe() {
     const t = A.serve;
     const ctl = `${sel("serve", "year", yearOpts(), t.year)}${sel("serve", "month", monthOpts(), t.month)}`;
@@ -249,15 +252,18 @@
     }
     const all = A.docs.map((d) => d.serve).filter((s) => s && s.cnt);
     const tc = all.reduce((a, s) => a + s.cnt, 0), ts = all.reduce((a, s) => a + s.sum, 0), tmax = all.reduce((a, s) => Math.max(a, s.max), 0), tov = all.reduce((a, s) => a + s.over20, 0);
+    const medAll = median([].concat(...all.map((s) => s.list || [])));
+    const noList = all.filter((s) => !s.list || s.list.length < s.cnt).length; // 中央値の元データが無い日(以前に保存した日)
     const bk = [0, 0, 0, 0, 0]; all.forEach((s) => s.buckets.forEach((v, i) => { bk[i] += v; }));
     const hAgg = {}; A.docs.forEach((d) => Object.keys(d.hourServe || {}).forEach((h) => { const x = hAgg[h] || (hAgg[h] = { sum: 0, cnt: 0 }); x.sum += d.hourServe[h].sum; x.cnt += d.hourServe[h].cnt; }));
     const hl = []; { const [lo, hi] = hourRange([hAgg]); for (let h = lo; h <= hi; h++) hl.push(h); }
     const BL = ["5分未満", "5〜10分", "10〜15分", "15〜20分", "20分以上"];
-    return hdr(ctl) + cards([["平均提供時間", tc ? (ts / tc).toFixed(1) + "分" : "-"], ["最長", tc ? tmax.toFixed(1) + "分" : "-"], ["20分以上", tov + "件"], ["提供済の件数", tc + "件"]])
+    return hdr(ctl) + cards([["平均提供時間", tc ? (ts / tc).toFixed(1) + "分" : "-"], ["中央値", medAll == null ? "-" : medAll.toFixed(1) + "分"], ["最長", tc ? tmax.toFixed(1) + "分" : "-"], ["20分以上", tov + "件"], ["提供済の件数", tc + "件"]])
       + `<div class="an-box"><div class="an-ttl">日ごとの平均提供時間（会計から提供済まで）</div>${chart({ labels, bars: avgs, line: over, barName: "平均提供時間(分)", lineName: "20分以上の件数", yFmt: (v) => Math.round(v * 10) / 10, tip: (v) => v + "分", lineTip: (v) => v + "件" })}</div>`
       + `<div class="an-box"><div class="an-ttl">時間帯別の平均提供時間（この月）</div>${chart({ labels: hl.map((h) => h + "時"), bars: hl.map((h) => (hAgg[h] && hAgg[h].cnt ? hAgg[h].sum / hAgg[h].cnt : 0)), barName: "平均提供時間(分)", color: "#f08c1a", yFmt: (v) => Math.round(v * 10) / 10, tip: (v) => v.toFixed(1) + "分", h: 240 })}</div>`
       + `<div class="an-box"><div class="an-ttl">提供時間の内訳（この月）</div><div class="an-sc"><table class="an-t"><tr><th>提供時間</th><th>件数</th><th>割合</th></tr>${BL.map((l, i) => `<tr><td>${l}</td><td>${bk[i]}</td><td>${(div(bk[i], tc) * 100).toFixed(1)}%</td></tr>`).join("")}</table></div></div>`
-      + `<div class="an-box"><div class="an-ttl">日別</div><div class="an-sc"><table class="an-t"><tr><th>日付</th><th>提供済</th><th>平均</th><th>最長</th><th>20分以上</th></tr>${rows.map((r) => `<tr><td>${t.month}/${r.d}(${WD[dow(r.k)]})</td><td>${r.sv.cnt}</td><td>${r.a.toFixed(1)}分</td><td>${r.sv.max.toFixed(1)}分</td><td>${r.sv.over20}</td></tr>`).join("") || `<tr><td colspan="5">データがありません</td></tr>`}</table></div></div>`;
+      + (noList ? `<div class="an-box" style="font-size:12px;color:#8a7a68">※中央値は、この更新より前に集計した日(${noList}日)を含みません。会計を開いた日から順に、記録されます。</div>` : "")
+      + `<div class="an-box"><div class="an-ttl">日別</div><div class="an-sc"><table class="an-t"><tr><th>日付</th><th>提供済</th><th>平均</th><th>中央値</th><th>最長</th><th>20分以上</th></tr>${rows.map((r) => `<tr><td>${t.month}/${r.d}(${WD[dow(r.k)]})</td><td>${r.sv.cnt}</td><td>${r.a.toFixed(1)}分</td><td>${(() => { const m = median(r.sv.list || []); return m == null ? "-" : m.toFixed(1) + "分"; })()}</td><td>${r.sv.max.toFixed(1)}分</td><td>${r.sv.over20}</td></tr>`).join("") || `<tr><td colspan="6">データがありません</td></tr>`}</table></div></div>`;
   }
 
   // ---------- スタイル・画面 ----------
