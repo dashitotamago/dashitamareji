@@ -833,7 +833,7 @@ function viewHistory() {
         <div class="t1">${esc(o.no)} <span style="font-weight:600;color:#666">${hm(o.paidAt)}</span> ${tag} <span class="tag">${pm}</span>${o.edits && o.edits.length ? '<span class="tag" style="background:#f4eefb;color:#6b3fa0">✏ 変更あり</span>' : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
         <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
         <div class="amt">${yen(st.incl)}</div>
-        ${o.voided ? "" : `<button class="btn danger" onclick="voidOrder('${o.id}')">会計取消</button>`}</div>`;
+        ${o.voided ? `<button class="btn pri" onclick="restoreOrder('${o.id}')">復元</button>` : `<button class="btn danger" onclick="voidOrder('${o.id}')">会計取消</button>`}</div>`;
     }).join("") || `<p class="note" style="padding:14px">この日の会計はありません。</p>`}</div>`;
 }
 function voidOrder(id) {
@@ -843,6 +843,14 @@ function voidOrder(id) {
     <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">やめる</button>
     <button class="btn danger" style="flex:1" onclick="doVoid('${id}')">取り消す</button></div>`);
 }
+function restoreOrder(id) {
+  const o = state.histOrders.find((x) => x.id === id) || state.orders.find((x) => x.id === id);
+  if (!o) return;
+  showModal(`<h3>取り消した会計を復元しますか？</h3><p class="note">${esc(o.no)}（${yen(orderTotals(o).incl)}）を元に戻します。売上・商品点数の集計に、再び入ります。${o.servedAt ? "" : "提供前の画面にも戻ります。"}</p>
+    <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">やめる</button>
+    <button class="btn pri" style="flex:1" onclick="doRestore('${id}')">復元する</button></div>`);
+}
+function doRestore(id) { Store.patch("orders", id, { voided: false, voidedAt: null, restoredAt: Date.now() }); closeModal(); toast("会計を復元しました", null, 2500); }
 function doVoid(id) { Store.patch("orders", id, { voided: true, voidedAt: Date.now() }); closeModal(); toast("会計を取り消しました", null, 2500); }
 
 // ---- 売切設定 ----
