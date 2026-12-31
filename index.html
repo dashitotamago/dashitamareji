@@ -99,6 +99,11 @@ button { font-family: inherit; cursor: pointer; }
 .ocard .tkb.part { background: #e0a21b; }
 .ocard .it.tk .nm2 { color: #c2580a; }
 .ocard .it .tq { display: block; font-size: 12px; color: #c2580a; font-weight: 800; }
+.ocard.late25 { border: 2px solid #c0392b; } .ocard.late25 .oh { background: #f8c9c4; }
+.ocard .brow { display: flex; gap: 6px; margin: 8px; } .ocard .brow .served { margin: 0; flex: 1; }
+.ocard .editbtn { border: 1px solid var(--blue); background: #fff; color: var(--blue-d); border-radius: 10px; font-size: 14px; font-weight: 800; padding: 0 12px; }
+.ocard .edtag { display: inline-block; background: #7b4bb3; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 800; margin-left: 6px; }
+.dfl { display: flex; justify-content: space-between; font-size: 14px; padding: 4px 0; } .dfl.up b { color: #c2580a; } .dfl.dn b { color: #2a7d3f; }
 .ocard .memo { margin: 0 8px 4px; padding: 5px 8px; background: #fffbe6; border: 1px solid #f1e3a0; border-radius: 6px; font-size: 13px; }
 .memo-in { width: 100%; border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin-top: 10px; font-family: inherit; }
 .line .nm { min-width: 0; }
@@ -388,6 +393,28 @@ function orderTotals(o) {
   return { incl, excl, tax: incl - excl, cost, qty };
 }
 
+// 支払方法ごとの金額(注文を変更して追加会計・返金した時は、方法ごとに分けて数える)
+function payBy(o) {
+  const r = {};
+  if (o.pays && o.pays.length) o.pays.forEach((p) => { r[p.m] = (r[p.m] || 0) + (Number(p.a) || 0); });
+  else r[o.method] = orderTotals(o).incl;
+  return r;
+}
+// 会計から提供までの分。予約を先に提供した注文は計らない。未提供は今日の分だけ「いま待っている分」で数える
+function waitMin(o, now) {
+  if (o.pre) return null;
+  if (o.servedAt) return Math.max(0, (o.servedAt - o.paidAt) / 60000);
+  return o.bd === state.today ? Math.max(0, ((now || Date.now()) - o.paidAt) / 60000) : null;
+}
+// 変更前後の商品の差(+が増えた分、−が減った分)
+function itemDiff(before, after) {
+  const m = {}; const k = (i) => i.pid || i.name;
+  (before || []).forEach((i) => { const x = m[k(i)] || (m[k(i)] = { name: i.name, d: 0 }); x.d -= i.qty; });
+  (after || []).forEach((i) => { const x = m[k(i)] || (m[k(i)] = { name: i.name, d: 0 }); x.d += i.qty; });
+  return Object.keys(m).map((x) => m[x]).filter((x) => x.d !== 0);
+}
+function takeOf(items) { const tk = items.filter((i) => canTake(i.name)), q = tk.reduce((a, i) => a + i.qty, 0), t = tk.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; }
+
 // ---------------- 状態 ----------------
 const state = {
   view: "board",
@@ -523,12 +550,13 @@ function viewBoard() {
   const cards = pend.map((o) => {
     const el = Math.floor((now - o.paidAt) / 60000);
     const tk = o.take === "all" ? "tk-all" : o.take === "part" ? "tk-part" : "";
-    return `<div class="ocard ${tk} ${el >= 20 ? "late" : ""}">
-      <div class="oh"><div class="no">${esc(o.no)}${tk ? (o.take === "all" ? '<span class="tkb">🥡 持ち帰り</span>' : '<span class="tkb part">🥡 一部</span>') : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
+    const edited = o.editedAt && now - o.editedAt < 20 * 60000;
+    return `<div class="ocard ${tk} ${el >= 25 ? "late late25" : el >= 20 ? "late" : ""}">
+      <div class="oh"><div class="no">${esc(o.no)}${tk ? (o.take === "all" ? '<span class="tkb">🥡 持ち帰り</span>' : '<span class="tkb part">🥡 一部</span>') : ""}${edited ? '<span class="edtag">✏ 変更あり</span>' : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
         <div class="meta"><span>${hm(o.paidAt)} ／ ${o.guests}名</span><span>${el}分</span></div></div>
       <div class="items">${(o.items || []).map((it) => `<div class="it ${it.to ? "tk" : ""}"><span class="nm2">${esc(it.name)}${o.take === "part" && it.to ? `<span class="tq">🥡 持ち帰り ${it.to}${it.to < it.qty ? "／店内 " + (it.qty - it.to) : ""}</span>` : ""}</span><span class="q">×${it.qty}</span></div>`).join("")}</div>
       ${o.memo ? `<div class="memo">📝 ${esc(o.memo)}</div>` : ""}
-      <button class="served" onclick="serve('${o.id}')">提供済</button>
+      <div class="brow"><button class="editbtn" onclick="editOrder('${o.id}')">変更</button><button class="served" onclick="serve('${o.id}')">提供済</button></div>
     </div>`;
   }).join("");
   return `
@@ -547,6 +575,7 @@ function viewBoard() {
       </div>
     </div>
     ${countBar(pend)}
+    ${window.filterBar ? window.filterBar() : ""}
     ${window.resBar ? window.resBar() : ""}
     <div class="board">
       <div class="board-side">
@@ -566,9 +595,9 @@ function serve(id) {
 function openServedList() {
   const done = state.orders.filter((o) => !o.voided && o.servedAt).sort((a, b) => b.servedAt - a.servedAt).slice(0, 30);
   showModal(`<h3>提供済（直近）</h3><p class="note">間違えて押した時は「戻す」で提供前に戻せます。</p>
-    ${done.map((o) => `<div class="hrow"><div class="main"><div class="t1">${esc(o.no)} <span class="tag s">${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span></div>
+    ${done.map((o) => `<div class="hrow"><div class="main"><div class="t1">${esc(o.no)} ${o.pre ? '<span class="tag s">提供後に会計</span>' : `<span class="tag s">${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span>`}</div>
       <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty + (i.to ? "(持帰" + i.to + ")" : "")).join(" / ")}${o.memo ? " 📝" + esc(o.memo) : ""}</div></div>
-      <button class="btn" onclick="Store.patch('orders','${o.id}',{servedAt:null});closeModal()">戻す</button></div>`).join("") || `<p class="note">まだありません。</p>`}
+      ${o.pre ? "" : `<button class="btn" onclick="Store.patch('orders','${o.id}',{servedAt:null});closeModal()">戻す</button>`}</div>`).join("") || `<p class="note">まだありません。</p>`}
     <div class="row-btns" style="margin-top:10px"><button class="btn pri" onclick="closeModal()">閉じる</button></div>`);
 }
 
@@ -595,6 +624,14 @@ function setGuests(n) {
   state.draft.guests = n; go("items");
 }
 function cancelDraft() { state.draft = null; go("board"); }
+// 会計後の注文変更(提供前のカードの「変更」)。変更した分だけ、追加会計または返金をする
+function editOrder(id) {
+  const o = state.orders.find((x) => x.id === id);
+  if (!o || o.voided) return;
+  state.draft = { guests: o.guests, items: (o.items || []).map((i) => ({ ...i, to: i.to || 0 })), cat: null, memo: o.memo || "", resId: o.resId || "",
+    editId: id, editNo: o.no, origTotal: orderTotals(o).incl, origItems: JSON.parse(JSON.stringify(o.items || [])), origMethod: o.method || "cash" };
+  state.guestStr = ""; go("items");
+}
 
 // ---- 商品選択 ----
 function draftTotal() { return state.draft.items.reduce((a, i) => a + i.unitIncl * i.qty, 0); }
@@ -622,7 +659,7 @@ function viewItems() {
       ${!canTake(i.name) ? "" : `<div class="tk ${i.to > 0 ? "on" : ""}">🥡 持ち帰り <button class="qb" onclick="chgTo(${ix},-1)">−</button><b>${i.to || 0}</b><button class="qb" onclick="chgTo(${ix},1)">＋</button>${i.to ? `<span>（店内 ${i.qty - i.to}）</span>` : ""}</div>`}</div>`).join("");
   const qty = d.items.reduce((a, i) => a + i.qty, 0);
   return `
-    <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">注文入力</div>${syncChips()}</div>
+    <div class="topbar"><button class="pill" onclick="cancelDraft()">‹ 戻る</button><div class="title">${d.editId ? "注文の変更 " + esc(d.editNo) : "注文入力"}</div>${syncChips()}</div>
     <div class="split">
       <div class="left">
         <div class="lh"><b>客数</b>${[1, 2, 3, 4].map((n) => `<button class="gbtn ${d.guests === n ? "on" : ""}" onclick="state.draft.guests=${n};render()">${n}</button>`).join("")}
@@ -631,8 +668,9 @@ function viewItems() {
         <div class="lines">${lines || `<div class="note" style="padding:18px">右の商品をタップすると追加されます。</div>`}</div>
         <div class="lfoot">
           <div class="tot"><span class="note">${qty}点（税込）</span><span class="amt">${yen(draftTotal())}</span></div>
-          <div class="row-btns"><button class="btn danger" onclick="cancelDraft()">取消</button>
-            <button class="btn pri" ${qty ? "" : "disabled"} onclick="toPay()">支払いへ進む</button></div>
+          ${d.editId ? `<div class="dfl ${draftTotal() > d.origTotal ? "up" : draftTotal() < d.origTotal ? "dn" : ""}"><span>変更前 ${yen(d.origTotal)}</span><span>差額 <b>${draftTotal() - d.origTotal > 0 ? "+" : ""}${yen(draftTotal() - d.origTotal)}</b></span></div>` : ""}
+          <div class="row-btns"><button class="btn danger" onclick="cancelDraft()">${d.editId ? "やめる" : "取消"}</button>
+            <button class="btn pri" ${qty ? "" : "disabled"} onclick="toPay()">${d.editId ? "変更を確定する" : "支払いへ進む"}</button></div>
         </div>
       </div>
       <div class="right"><div class="crumb">${crumb}</div><div class="tiles">${tiles}</div></div>
@@ -672,11 +710,22 @@ function chgQty(ix, dlt) {
 }
 
 // ---- 会計 ----
-function toPay() { state.pay = { method: "cash", received: "" }; go("pay"); }
+function toPay() {
+  const d = state.draft;
+  if (d && d.editId) {
+    if (!d.items.length) { toast("商品が空です。注文ごと消す時は「会計履歴」から会計取消をしてください", null, 4000, true); return; }
+    if (draftTotal() === d.origTotal) { applyEdit({ method: "", amount: 0 }); return; } // 金額が変わらない変更は、そのまま反映
+    state.pay = { method: d.origMethod || "cash", received: "" }; go("pay"); return;
+  }
+  state.pay = { method: "cash", received: "" }; go("pay");
+}
+const payAmt = () => { const d = state.draft; return d && d.editId ? Math.abs(draftTotal() - d.origTotal) : draftTotal(); };
 function viewPay() {
-  const d = state.draft, tot = draftTotal(), p = state.pay;
+  const d = state.draft, tot = payAmt(), p = state.pay;
+  const ed = !!d.editId, refund = ed && draftTotal() < d.origTotal;
   const rec = Number(p.received) || 0, change = rec - tot;
-  const calc = p.method === "cash" ? `
+  const mlab = { card: "クレジットカード", paypay: "PayPay", cash: "現金" };
+  const calc = (p.method === "cash" && !refund) ? `
     <div class="calc-top"><div><div class="lab">お預かり</div><div class="val">${rec ? yen(rec) : "¥0"}</div></div>
       <div><div class="lab">お釣り</div><div class="val chg">${rec && change >= 0 ? yen(change) : "¥0"}</div></div></div>
     <div class="calc-quick"><button onclick="pRecv('exact')">ちょうど</button><button onclick="pAdd(1000)">+1,000</button><button onclick="pAdd(5000)">+5,000</button><button onclick="pAdd(10000)">+10,000</button></div>
@@ -685,21 +734,23 @@ function viewPay() {
       ${[4, 5, 6].map((n) => `<button onclick="pKey('${n}')">${n}</button>`).join("")}<button onclick="pKey('B')">⌫</button>
       ${[1, 2, 3].map((n) => `<button onclick="pKey('${n}')">${n}</button>`).join("")}<button onclick="pKey('00')">00</button>
       <button onclick="pKey('0')" style="grid-column:span 4">0</button>
-    </div>` : `<div class="panel" style="text-align:center;padding:30px"><div style="font-size:18px;font-weight:700">${p.method === "card" ? "クレジットカード" : "PayPay"}で ${yen(tot)}</div><div class="note" style="margin-top:8px">決済端末での支払いが終わったら「会計を確定」を押してください。</div></div>`;
-  const canPay = p.method !== "cash" || rec >= tot;
+    </div>` : `<div class="panel" style="text-align:center;padding:30px"><div style="font-size:18px;font-weight:700">${refund ? `${mlab[p.method]}で ${yen(tot)} をお返しします` : `${mlab[p.method]}で ${yen(tot)}`}</div><div class="note" style="margin-top:8px">${refund ? "お客様にお返ししたら「返金を確定」を押してください。" : "決済端末での支払いが終わったら「会計を確定」を押してください。"}</div></div>`;
+  const canPay = refund || p.method !== "cash" || rec >= tot;
+  const dl = ed ? itemDiff(d.origItems, d.items) : [];
   return `
-    <div class="topbar"><button class="pill" onclick="go('items')">‹ 戻る</button><div class="title">お会計</div>${syncChips()}</div>
+    <div class="topbar"><button class="pill" onclick="go('items')">‹ 戻る</button><div class="title">${ed ? (refund ? "返金" : "追加分のお会計") + " " + esc(d.editNo) : "お会計"}</div>${syncChips()}</div>
     <div class="pay-wrap">
       <div class="pay-left panel">
+        ${ed ? `<div style="background:#f4eefb;border-radius:8px;padding:8px 10px;margin-bottom:8px"><div style="font-weight:800;color:#6b3fa0;font-size:14px">✏ 注文の変更分</div>${dl.map((x) => `<div class="dfl ${x.d > 0 ? "up" : "dn"}"><span>${esc(x.name)}</span><b>${x.d > 0 ? "＋" : "−"}${Math.abs(x.d)}</b></div>`).join("") || '<div class="note">商品の変更なし（持ち帰り・メモなど）</div>'}<div class="dfl"><span>変更前</span><span>${yen(d.origTotal)}</span></div><div class="dfl"><span>変更後</span><span>${yen(draftTotal())}</span></div></div>` : ""}
         ${d.items.map((i) => `<div class="sumline"><span>${esc(i.name)} ×${i.qty}${i.to ? ` <b style="color:#c2580a;font-size:13px">（🥡持帰${i.to}${i.to < i.qty ? "／店内" + (i.qty - i.to) : ""}）</b>` : ""}</span><span>${yen(i.unitIncl * i.qty)}</span></div>`).join("")}
         <div class="sumline" style="color:var(--muted);font-size:14px"><span>客数</span><span>${d.guests}名</span></div>
-        <div class="sumline total"><span>合計</span><span>${yen(tot)}</span></div>
+        <div class="sumline total"><span>${ed ? (refund ? "返金額" : "追加分") : "合計"}</span><span>${yen(tot)}</span></div>
         <input class="memo-in" id="memo_in" maxlength="60" placeholder="メモ（任意）" value="${esc(d.memo || "")}" oninput="state.draft.memo=this.value" />
       </div>
       <div class="pay-right">
         <div class="methods">${[["card", "クレカ"], ["paypay", "PayPay"], ["cash", "現金"]].map(([k, l]) => `<button class="${p.method === k ? "on" : ""}" onclick="state.pay.method='${k}';state.pay.received='';render()">${l}</button>`).join("")}</div>
         ${calc}
-        <div class="row-btns" style="margin-top:12px"><button class="btn pri" style="font-size:20px;padding:18px" ${canPay ? "" : "disabled"} onclick="confirmPay()">会計を確定</button></div>
+        <div class="row-btns" style="margin-top:12px"><button class="btn pri" style="font-size:20px;padding:18px" ${canPay ? "" : "disabled"} onclick="confirmPay()">${refund ? "返金を確定" : ed ? "追加分の会計を確定" : "会計を確定"}</button></div>
       </div>
     </div>`;
 }
@@ -710,7 +761,7 @@ function pKey(k) {
   state.pay.received = r; render();
 }
 function pAdd(n) { state.pay.received = String((Number(state.pay.received) || 0) + n); render(); }
-function pRecv(x) { if (x === "exact") state.pay.received = String(draftTotal()); render(); }
+function pRecv(x) { if (x === "exact") state.pay.received = String(payAmt()); render(); }
 
 function nextNo() {
   const k = "reg_cnt_" + state.today;
@@ -718,21 +769,44 @@ function nextNo() {
   // 他の端末と番号が重ならないよう、端末の文字を先頭につける
   return `${state.deviceLetter}-${String(n).padStart(3, "0")}`;
 }
+// 注文の変更を反映する。pay = {method, amount(+追加会計 / −返金)}
+function applyEdit(pay) {
+  const d = state.draft; if (!d || !d.editId) return;
+  const o0 = state.orders.find((x) => x.id === d.editId);
+  if (!o0 || o0.voided) { state.draft = null; state.view = "board"; render(); toast("この注文は取り消されているため変更できません", null, 3500, true); return; }
+  const tot = draftTotal(), diff = tot - d.origTotal, now = Date.now();
+  const items = d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, to: i.to || 0, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost }));
+  const pays = o0.pays && o0.pays.length ? o0.pays.slice() : [{ m: o0.method, a: d.origTotal, at: o0.paidAt }];
+  if (pay.amount) pays.push({ m: pay.method, a: pay.amount, at: now, edit: true });
+  const edits = (o0.edits || []).concat([{ at: now, from: d.origTotal, to: tot, diff, m: pay.method || "", before: (o0.items || []).map((i) => ({ name: i.name, qty: i.qty })) }]);
+  const added = itemDiff(d.origItems, items).filter((x) => x.d > 0).map((x) => ({ name: x.name, qty: x.d }));
+  Store.patch("orders", d.editId, { items, take: takeOf(items), guests: d.guests, memo: String(d.memo || "").trim(), total: tot, pays, edits, editedAt: now });
+  try { if (added.length && window.regOnOrder) window.regOnOrder(added); } catch (e) {}
+  state.draft = null; state.view = "board"; render();
+  const lab = { cash: "現金", card: "クレカ", paypay: "PayPay" }[pay.method] || "";
+  toast(`${o0.no} の変更を反映しました${pay.amount > 0 ? `（追加 ${yen(pay.amount)} を${lab}で会計）` : pay.amount < 0 ? `（${yen(-pay.amount)} を${lab}で返金）` : ""}`, null, 4500);
+}
 function confirmPay() {
-  const d = state.draft, tot = draftTotal(), p = state.pay;
+  const d = state.draft, tot = payAmt(), p = state.pay;
   if (!d || !d.items.length) return;
   const rec = Number(p.received) || 0;
+  if (d.editId) {
+    const refund = draftTotal() < d.origTotal;
+    if (!refund && p.method === "cash" && rec < tot) return;
+    applyEdit({ method: p.method, amount: refund ? -tot : tot }); return;
+  }
   if (p.method === "cash" && rec < tot) return;
   const id = uid();
   const o = {
     bd: state.today, no: nextNo(), device: state.deviceLetter, guests: d.guests,
     items: d.items.map((i) => ({ pid: i.pid, name: i.name, qty: i.qty, to: i.to || 0, unitIncl: i.unitIncl, taxRate: i.taxRate, cost: i.cost })),
-    take: (() => { const tk = d.items.filter((i) => canTake(i.name)), q = tk.reduce((a, i) => a + i.qty, 0), t = tk.reduce((a, i) => a + (i.to || 0), 0); return t === 0 ? "" : t >= q ? "all" : "part"; })(),
+    take: takeOf(d.items),
     memo: String(d.memo || "").trim(), resId: d.resId || "",
     total: tot, method: p.method, received: p.method === "cash" ? rec : tot, change: p.method === "cash" ? rec - tot : 0,
-    paidAt: Date.now(), servedAt: null, voided: false, voidedAt: null, source: "pos",
+    paidAt: Date.now(), servedAt: d.resServedAt || null, pre: !!d.resServedAt, voided: false, voidedAt: null, source: "pos",
   };
   Store.set("orders", id, o);
+  try { if (window.regOnOrder) window.regOnOrder(o.items); } catch (e) {}
   state.draft = null;
   state.view = "board"; render();
   toast(`会計完了 ${o.no}　${yen(tot)}${p.method === "cash" ? `（お釣り ${yen(o.change)}）` : ""}`, null, 3500);
@@ -752,9 +826,10 @@ function viewHistory() {
     </div>
     <div class="list-wrap">${list.map((o) => {
       const st = orderTotals(o);
-      const tag = o.voided ? `<span class="tag v">取消</span>` : o.servedAt ? `<span class="tag s">提供済 ${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span>` : `<span class="tag p">提供前</span>`;
+      const tag = o.voided ? `<span class="tag v">取消</span>` : o.pre ? `<span class="tag s">提供後に会計</span>` : o.servedAt ? `<span class="tag s">提供済 ${Math.max(0, Math.round((o.servedAt - o.paidAt) / 60000))}分</span>` : `<span class="tag p">提供前</span>`;
+      const pb = payBy(o), pm = Object.keys(pb).filter((k) => pb[k]).map((k) => mname[k] || k).join("＋") || mname[o.method] || "";
       return `<div class="hrow ${o.voided ? "voided" : ""}"><div class="main">
-        <div class="t1">${esc(o.no)} <span style="font-weight:600;color:#666">${hm(o.paidAt)}</span> ${tag} <span class="tag">${mname[o.method] || ""}</span> ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
+        <div class="t1">${esc(o.no)} <span style="font-weight:600;color:#666">${hm(o.paidAt)}</span> ${tag} <span class="tag">${pm}</span>${o.edits && o.edits.length ? '<span class="tag" style="background:#f4eefb;color:#6b3fa0">✏ 変更あり</span>' : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
         <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
         <div class="amt">${yen(st.incl)}</div>
         ${o.voided ? "" : `<button class="btn danger" onclick="voidOrder('${o.id}')">会計取消</button>`}</div>`;
@@ -858,7 +933,7 @@ function viewSettings() {
       <label class="field">保存先</label>
       <div class="note">${Store.mode === "firebase" ? "Firebase（複数タブレットで即時に同期・オフライン対応）。人件費・予算はGASから読み込みます" : Store.mode === "gas" ? "Googleスプレッドシート（GAS）。複数タブレットは数秒おきに同期、オフライン中は端末に保存して復帰後に自動送信" : "試験モード（この端末だけ）。<b>config.js</b> にGASのURLを入れると本番になります"}</div>
       <label class="field">声出し（呼び込み）の計測</label>
-      <div class="note">レジ画面の左下の「🎤」をタップすると、マイクで呼び込みの回数を数えます（音声は録音しません）。記録の確認・感度の調整は <a href="koedashi.html" style="color:var(--blue-d);font-weight:700">声出し記録サイト</a> で行います。</div>
+      <div class="note">レジ画面には計測ボタンは出ません。計測・記録の確認・感度の調整は <a href="koedashi.html" style="color:var(--blue-d);font-weight:700">声出し記録サイト</a> で行います（レジ締めの「累計呼び込み回数」には、その記録が自動で入ります）。</div>
     </div></div>`;
 }
 function setDevice(l) { state.deviceLetter = l; lsSet("reg_device", l); render(); }
@@ -888,6 +963,6 @@ function closeModal() { $("modal").innerHTML = ""; }
 <script src="freee.js" onerror="void 0"></script>
 <script src="reserve.js" onerror="void 0"></script>
 <script src="callout.js" onerror="void 0"></script>
-<script>try { if (window.Callout) Callout.mountBadge(); } catch (e) {}</script>
+<script src="extras.js" onerror="void 0"></script>
 </body>
 </html>
