@@ -1,6 +1,6 @@
 // =====================================================================
 //  レジの追加機能(index.html から読み込まれます)
-//  1) コーヒーのフィルター清掃のお知らせ: コーヒーを N杯(初期値5杯)出すごとに、提供前の画面に赤い帯と音で知らせる。
+//  1) コーヒーのフィルター清掃のお知らせ: コーヒーを N杯(初期値5杯)提供済にするごとに、提供前の画面に赤い帯と音で知らせる。
 //     杯数は全タブレットで共有(GASの regFilter)。Wi-Fiが無い間は端末に貯めて、つながったら足し合わせる。
 //  2) 定時報告アプリへの「レジの今の数字」の受け渡し: 売上・20分/25分オーバー・欠品を、Wi-Fiがある時だけ
 //     GASの regLive:日付 に送る(定時報告アプリが読んで自動入力する)。Wi-Fiが無い間は送らない。
@@ -48,14 +48,14 @@
       save(); check(); redraw();
     } catch (e) {} finally { busy = false; }
   }
-  // 会計・注文変更で増えた商品を数える(index.html から呼ばれる)
+  // 提供済にした商品のうち、コーヒーを数える(index.html から呼ばれる)
   window.regOnOrder = function (items) {
     const q = cups(items);
     if (!q) return;
     F.count += q; F.pendAdd += q; save(); check(); flush();
   };
   window.filterBar = function () {
-    if (F.count < F.n) return "";
+    if (F.count < F.n) return `<div style="padding:2px 14px;font-size:12px;color:#8a7a68;flex-shrink:0">☕ フィルター清掃まで あと${F.n - F.count}杯（提供済にしたコーヒー ${F.count}/${F.n}杯）</div>`;
     return `<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#c0392b;color:#fff;font-weight:800;font-size:17px;flex-shrink:0">
       <span style="font-size:24px">☕</span><span style="flex:1">フィルターの清掃の時間です（コーヒー ${F.count}杯）</span>
       <button style="border:2px solid #fff;background:#fff;color:#c0392b;border-radius:10px;padding:10px 18px;font-weight:800;font-size:16px" onclick="filterClean()">清掃した</button></div>`;
