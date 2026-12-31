@@ -13,11 +13,11 @@
 
   // ---------- 1) フィルター清掃 ----------
   const LS = "reg_filter";
-  const DEF = { count: 0, cleanedAt: 0, n: 5, kw: "コーヒー,珈琲", ex: "牛乳", pendAdd: 0, pendBase: null, pendCfg: false };
+  const DEF = { count: 0, cleanedAt: 0, n: 5, kw: "コーヒー,珈琲,コヒ", ex: "牛乳", pendAdd: 0, pendBase: null, pendCfg: false };
   let F = { ...DEF };
   try { F = { ...DEF, ...JSON.parse(localStorage.getItem(LS) || "{}") }; } catch (e) {}
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(F)); } catch (e) {} };
-  if (F.ver !== 2) { F.ver = 2; F.n = 5; F.pendCfg = true; save(); } // 以前の「4杯」の保存値を、5杯に切り替える(設定画面で変更可)
+  if (F.ver !== 3) { if (F.ver !== 2) F.n = 5; if (!F.kw || F.kw === "コーヒー,珈琲" || F.kw === "コーヒー") F.kw = DEF.kw; F.ver = 3; F.pendCfg = true; save(); } // 以前の「4杯」の保存値を、5杯に切り替える(設定画面で変更可)
   const words = (t) => String(t || "").split(/[、,，\s]+/).map((x) => x.trim()).filter(Boolean);
   const isCoffee = (name) => { const k = words(F.kw), x = words(F.ex); return k.some((w) => name.includes(w)) && !x.some((w) => name.includes(w)); };
   const cups = (items) => (items || []).reduce((a, i) => a + (isCoffee(String(i.name || "")) ? Number(i.qty) || 0 : 0), 0);
