@@ -105,8 +105,8 @@
     P.busy = true; const tok = (P.tok = (P.tok || 0) + 1); payModal();
     const os = await Store.fetchOrders(P.from, P.to);
     if (tok !== P.tok) return;
-    const m = os.filter((o) => !o.voided && o.method === P.kind);
-    P.sales = m.reduce((a, o) => a + orderTotals(o).incl, 0); P.count = m.length; P.busy = false;
+    const m = os.filter((o) => !o.voided && payBy(o)[P.kind]);
+    P.sales = m.reduce((a, o) => a + payBy(o)[P.kind], 0); P.count = m.length; P.busy = false;
     const keep = P.deposit; payModal(); const el = document.getElementById("py_dep"); if (el) el.value = keep;
   }
   window.fzPayGo = async () => {
