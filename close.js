@@ -205,7 +205,7 @@
     const ratio = r.sand ? (r.drink / r.sand * 100).toFixed(1) : "-";
     const L = [];
     L.push(`${di.m}/${di.d}(${di.w}) 売上報告`, `担当:${f.staff || ""}`, "");
-    L.push(`総売上 ${yen(r.sales)}`, `粗利総額 ${yen(Math.round(r.profit))}`, "");
+    L.push(`総売上 ${yen(r.sales)}`, `　現金 ${yen(r.by.cash || 0)}`, `　クレジットカード ${yen(r.by.card || 0)}`, `　PayPay ${yen(r.by.paypay || 0)}`, `粗利総額 ${yen(Math.round(r.profit))}`, "");
     L.push(`昨日レジ残り金 ${yen(C.prev.rest)}`, "");
     L.push(`本日銀行入金 ${yen(r.bank)}`); DENOMS.filter((d) => r.bankD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.bankD[d]}枚`));
     L.push("", `本日レジ残り金合計 ${yen(r.rest)}`); DENOMS.filter((d) => r.restD[d]).forEach((d) => L.push(`${DNAME[d]} ${r.restD[d]}枚`));
