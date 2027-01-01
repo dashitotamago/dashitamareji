@@ -159,6 +159,9 @@
   const hdr = (inner) => `<div class="an-bar">${inner}<span style="flex:1"></span><button class="an-lk" onclick="anRebuild()">データを再集計</button></div>${A.msg ? `<div class="an-msg">${esc(A.msg)}</div>` : ""}`;
 
   // ---------- 売上 ----------
+  // キャッシュレス比率 = (カード＋PayPay) ÷ (現金＋カード＋PayPay)
+  const cl = (t) => { const a = num(t.cash) + num(t.card) + num(t.paypay); return a > 0 ? (num(t.card) + num(t.paypay)) / a * 100 : null; };
+  const clTxt = (t) => { const v = cl(t); return v == null ? "-" : v.toFixed(1) + "%"; };
   function tabSales() {
     const s = A.sales;
     let labels = [], rows = [];
@@ -173,10 +176,11 @@
     }
     const tot = sumDocs(A.docs.filter((d) => rows.length));
     const ctl = `${sel("sales", "unit", [["day", "日別"], ["month", "月別"], ["fy", "年度別"]], s.unit)}${s.unit !== "fy" ? sel("sales", "year", yearOpts(), s.year) : `<select class="an-sel" onchange="anFy(this.value)">${[4, 1, 7, 10].map((m) => `<option value="${m}" ${fyStart() === m ? "selected" : ""}>${m}月始まり</option>`).join("")}</select>`}${s.unit === "day" ? sel("sales", "month", monthOpts(), s.month) : ""}`;
-    return hdr(ctl) + cards([["売上合計（税込）", yen(tot.sales)], ["会計数", fmt(tot.count) + "件"], ["客数", fmt(tot.guests) + "名"], ["客単価", yen(div(tot.sales, tot.guests))], ["粗利総額", yen(tot.profit)], ["粗利率", div(tot.profit, tot.excl) ? (div(tot.profit, tot.excl) * 100).toFixed(1) + "%" : "-"]])
+    return hdr(ctl) + cards([["売上合計（税込）", yen(tot.sales)], ["会計数", fmt(tot.count) + "件"], ["客数", fmt(tot.guests) + "名"], ["客単価", yen(div(tot.sales, tot.guests))], ["キャッシュレス比率", clTxt(tot)], ["粗利総額", yen(tot.profit)], ["粗利率", div(tot.profit, tot.excl) ? (div(tot.profit, tot.excl) * 100).toFixed(1) + "%" : "-"]])
       + `<div class="an-box"><div class="an-ttl">売上推移</div>${chart({ labels, bars: rows.map((r) => r.t.sales), line: rows.map((r) => r.t.guests), barName: "売上", lineName: "客数", yFmt: (v) => (v >= 10000 ? Math.round(v / 1000) / 10 + "万" : fmt(v)), tip: (v) => yen(v), lineTip: (v) => v + "名" })}</div>`
-      + `<div class="an-box"><div class="an-ttl">売上集計</div><div class="an-sc"><table class="an-t"><tr><th>期間</th><th>売上</th><th>会計数</th><th>会計単価</th><th>客数</th><th>客単価</th><th>現金</th><th>カード</th><th>PayPay</th><th>粗利</th></tr>
-      ${rows.map((r) => `<tr><td>${r.label}</td><td>${yen(r.t.sales)}</td><td>${r.t.count}</td><td>${yen(div(r.t.sales, r.t.count))}</td><td>${r.t.guests}</td><td>${yen(div(r.t.sales, r.t.guests))}</td><td>${yen(r.t.cash)}</td><td>${yen(r.t.card)}</td><td>${yen(r.t.paypay)}</td><td>${yen(r.t.profit)}</td></tr>`).join("")}</table></div></div>`;
+      + `<div class="an-box"><div class="an-ttl">キャッシュレス比率の推移（カード＋PayPay の割合）</div>${chart({ labels, bars: rows.map((r) => Math.round((cl(r.t) || 0) * 10) / 10), barName: "キャッシュレス比率(%)", color: "#7b4bb3", yFmt: (v) => Math.round(v) + "%", tip: (v) => v + "%" })}</div>`
+      + `<div class="an-box"><div class="an-ttl">売上集計</div><div class="an-sc"><table class="an-t"><tr><th>期間</th><th>売上</th><th>会計数</th><th>会計単価</th><th>客数</th><th>客単価</th><th>現金</th><th>カード</th><th>PayPay</th><th>キャッシュレス比率</th><th>粗利</th></tr>
+      ${rows.map((r) => `<tr><td>${r.label}</td><td>${yen(r.t.sales)}</td><td>${r.t.count}</td><td>${yen(div(r.t.sales, r.t.count))}</td><td>${r.t.guests}</td><td>${yen(div(r.t.sales, r.t.guests))}</td><td>${yen(r.t.cash)}</td><td>${yen(r.t.card)}</td><td>${yen(r.t.paypay)}</td><td>${clTxt(r.t)}</td><td>${yen(r.t.profit)}</td></tr>`).join("")}</table></div></div>`;
   }
 
   // ---------- 商品 ----------
