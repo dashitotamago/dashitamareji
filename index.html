@@ -833,17 +833,37 @@ function viewHistory() {
       const pb = payBy(o), pm = Object.keys(pb).filter((k) => pb[k]).map((k) => mname[k] || k).join("＋") || mname[o.method] || "";
       return `<div class="hrow ${o.voided ? "voided" : ""}"><div class="main">
         <div class="t1">${esc(o.no)} <span style="font-weight:600;color:#666">${hm(o.paidAt)}</span> ${tag} <span class="tag">${pm}</span>${o.edits && o.edits.length ? '<span class="tag" style="background:#f4eefb;color:#6b3fa0">✏ 変更あり</span>' : ""} ${o._pending ? '<span class="pending-dot">●未送信</span>' : ""}</div>
-        <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div></div>
+        <div class="t2">${(o.items || []).map((i) => esc(i.name) + "×" + i.qty).join(" / ")}</div>${o.voided && o.voidReason ? `<div style="font-size:13px;color:var(--red);font-weight:700;margin-top:2px;text-decoration:none">取消理由：${esc(o.voidReason)}${o.voidNote ? "（" + esc(o.voidNote) + "）" : ""}</div>` : ""}</div>
         <div class="amt">${yen(st.incl)}</div>
         ${o.voided ? `<button class="btn pri" onclick="restoreOrder('${o.id}')">復元</button>` : `<button class="btn danger" onclick="voidOrder('${o.id}')">会計取消</button>`}</div>`;
     }).join("") || `<p class="note" style="padding:14px">この日の会計はありません。</p>`}</div>`;
 }
+const VOID_REASONS = ["キャンセル（お客様の都合）", "誤って入力した", "注文されなかった", "二重に会計した", "欠品・提供できなかった", "その他"];
 function voidOrder(id) {
   const o = state.histOrders.find((x) => x.id === id) || state.orders.find((x) => x.id === id);
   if (!o) return;
+  state.voidDraft = { id, reason: "", note: "" };
+  voidModal(o);
+}
+function voidModal(o) {
+  const v = state.voidDraft;
   showModal(`<h3>会計を取り消しますか？</h3><p class="note">${esc(o.no)}（${yen(orderTotals(o).incl)}）を取り消します。売上・商品点数の集計から外れます。</p>
+    <div style="font-weight:800;margin:10px 0 6px">取り消す理由を選んでください</div>
+    <div style="display:grid;gap:6px">${VOID_REASONS.map((r, i) => `<button class="btn ${v.reason === r ? "pri" : ""}" style="text-align:left;justify-content:flex-start" onclick="voidPick(${i})">${v.reason === r ? "✔ " : ""}${esc(r)}</button>`).join("")}</div>
+    ${v.reason === "その他" ? `<textarea id="void_note" class="inp" style="height:64px;margin-top:8px" placeholder="理由を入力してください" oninput="state.voidDraft.note=this.value;voidBtn()">${esc(v.note)}</textarea>` : ""}
     <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">やめる</button>
-    <button class="btn danger" style="flex:1" onclick="doVoid('${id}')">取り消す</button></div>`);
+    <button id="void_ok" class="btn danger" style="flex:1" onclick="doVoid('${v.id}')">取り消す</button></div>`);
+  voidBtn();
+}
+function voidPick(i) {
+  const o = state.histOrders.find((x) => x.id === state.voidDraft.id) || state.orders.find((x) => x.id === state.voidDraft.id);
+  state.voidDraft.reason = VOID_REASONS[i]; if (o) voidModal(o);
+  const t = document.getElementById("void_note"); if (t) t.focus();
+}
+function voidBtn() {
+  const v = state.voidDraft, b = document.getElementById("void_ok"); if (!b || !v) return;
+  const ok = !!v.reason && (v.reason !== "その他" || v.note.trim());
+  b.disabled = !ok; b.style.opacity = ok ? "1" : "0.4";
 }
 function restoreOrder(id) {
   const o = state.histOrders.find((x) => x.id === id) || state.orders.find((x) => x.id === id);
@@ -852,8 +872,13 @@ function restoreOrder(id) {
     <div class="row-btns" style="margin-top:12px"><button class="btn" style="flex:1" onclick="closeModal()">やめる</button>
     <button class="btn pri" style="flex:1" onclick="doRestore('${id}')">復元する</button></div>`);
 }
-function doRestore(id) { Store.patch("orders", id, { voided: false, voidedAt: null, restoredAt: Date.now() }); closeModal(); toast("会計を復元しました", null, 2500); }
-function doVoid(id) { Store.patch("orders", id, { voided: true, voidedAt: Date.now() }); closeModal(); toast("会計を取り消しました", null, 2500); }
+function doRestore(id) { Store.patch("orders", id, { voided: false, voidedAt: null, voidReason: "", voidNote: "", restoredAt: Date.now() }); closeModal(); toast("会計を復元しました", null, 2500); }
+function doVoid(id) {
+  const v = state.voidDraft;
+  if (!v || v.id !== id || !v.reason || (v.reason === "その他" && !v.note.trim())) return; // 理由が無いと取り消せない
+  Store.patch("orders", id, { voided: true, voidedAt: Date.now(), voidReason: v.reason, voidNote: v.reason === "その他" ? v.note.trim() : "" });
+  state.voidDraft = null; closeModal(); toast("会計を取り消しました", null, 2500);
+}
 
 // ---- 売切設定 ----
 function viewSoldout() {
