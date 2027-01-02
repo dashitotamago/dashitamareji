@@ -1,6 +1,6 @@
 // =====================================================================
 //  予約サイト(出汁と卵HP)との連携：当日の予約を取り込み、提供前画面に予約カードを出す
-//  ・予約のカードは「提供」→「会計」の順(提供済みの印は全タブレットで共有)
+//  ・予約のカードは「予約」→「提供待ち」→「会計」の順(提供待ちの印は全タブレットで共有)。会計=お渡し
 //  ・「会計」を押すと、商品・持ち帰り・メモが入った注文入力画面が開きます
 //  ・新しい予約・変更があると音と画面でお知らせします
 //  ・会計済みかどうかは、レジの注文に付く予約番号(resId)で判定します(他のタブレットにも反映)
@@ -14,8 +14,8 @@
   const apiSet = async (key, v) => { try { await fetch(window.REG_API_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "set", key, value: JSON.stringify(v) }) }); return true; } catch (e) { return false; } };
   async function loadCfg() { const c = await apiGet(CFG_KEY); if (c) { R.cfg = { ...R.cfg, ...c, url: YOYAKU_URL }; try { localStorage.setItem("reg_res_cfg", JSON.stringify(R.cfg)); } catch (e) {} } }
 
-  // ---------- 予約の「提供」→「会計」(提供したことを、どのタブレットにも共有) ----------
-  // 提供済みの印は {予約番号: [提供した時刻, 更新時刻]}。時刻が0なら「元に戻した」の意味。端末とGAS(regResServed:日付)を、新しい方を採用して合わせる
+  // ---------- 予約の「提供待ち」→「会計」(提供待ちにしたことを、どのタブレットにも共有) ----------
+  // 提供待ちの印は {予約番号: [提供待ちにした時刻, 更新時刻]}。時刻が0なら「元に戻した」の意味。端末とGAS(regResServed:日付)を、新しい方を採用して合わせる
   const svKey = (d) => "reg_res_served_" + d;
   const svGet = (d) => { try { return JSON.parse(localStorage.getItem(svKey(d)) || "{}"); } catch (e) { return {}; } };
   const svSet = (d, m) => { try { localStorage.setItem(svKey(d), JSON.stringify(m)); } catch (e) {} };
@@ -38,7 +38,7 @@
   window.resServe = function (id) {
     const m = svGet(state.today), now = Date.now(); m[id] = [now, now]; svSet(state.today, m);
     render(); syncServed();
-    toast("提供済にしました。つづけて「会計」を押してください", { label: "元に戻す", fn: () => { const x = svGet(state.today), t = Date.now(); x[id] = [0, t]; svSet(state.today, x); render(); syncServed(); } }, 7000);
+    toast("提供待ちにしました。お客様が来たら「会計」を押してください", { label: "元に戻す", fn: () => { const x = svGet(state.today), t = Date.now(); x[id] = [0, t]; svSet(state.today, x); render(); syncServed(); } }, 7000);
   };
   setInterval(syncServed, 10000);
   setTimeout(syncServed, 4000);
@@ -190,7 +190,7 @@
   .rcard .rn{font-size:13px;color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .rcard .ri{font-size:13px;font-weight:600;line-height:1.3;max-height:56px;overflow:hidden}
   .rcard .rm{font-size:12px;color:#8a6d00;background:#fffbe6;border-radius:4px;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .rcard.srv{border:2px solid #2a9d5c;background:#f0faf4}
+  .rcard.srv{border:2px solid #e0a020;background:#fff8e6}
   .rcard .rs2{display:flex;gap:6px;margin-top:2px}.rcard .rs2 button{flex:1;margin-top:0}
   .rcard button.pay{background:#2a9d5c}.rcard button.pre{background:#fff;color:#7b4bb3;border:1px solid #b794e0;font-size:12px;flex:0 0 auto;padding:8px 8px}
   .rcard button{border:none;border-radius:8px;background:#7b4bb3;color:#fff;font-weight:800;padding:8px 0;font-size:15px;margin-top:2px}
@@ -210,8 +210,8 @@
       const items = String(r.itemsText || "").split("\n").map((s) => s.trim()).filter(Boolean).join(" ／ ");
       const sv = servedTs(r.reservationId);
       const btns = sv ? `<button class="pay" onclick="resPay('${esc(r.reservationId)}')">会計</button>`
-        : `<button onclick="resServe('${esc(r.reservationId)}')">提供</button>`;
-      return `<div class="rcard ${sv ? "srv" : cls} ${f}"><div class="rt"><b>${esc(r.pickupTime)}</b><span>${sv ? "✅ " + hm(sv) + " 提供済" : take + (d < 0 ? "・" + -d + "分過ぎ" : d <= 60 ? "・あと" + d + "分" : "")}</span></div>
+        : `<button onclick="resServe('${esc(r.reservationId)}')">提供待ちにする</button>`;
+      return `<div class="rcard ${sv ? "srv" : cls} ${f}"><div class="rt"><b>${esc(r.pickupTime)}</b><span>${sv ? "⏳ " + hm(sv) + " 提供待ち" : take + (d < 0 ? "・" + -d + "分過ぎ" : d <= 60 ? "・あと" + d + "分" : "")}</span></div>
         <div class="rn">${esc(r.name)} 様　${yen(Number(r.total) || 0)}</div><div class="ri">${esc(items)}</div>${r.notes ? `<div class="rm">📝 ${esc(r.notes)}</div>` : ""}
         ${btns}</div>`;
     }).join("");
