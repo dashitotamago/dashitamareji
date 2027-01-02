@@ -98,7 +98,10 @@
   setInterval(loadCfg, 300000);
 
   // ---------- 予約→注文入力 ----------
-  const norm = (s) => String(s || "").replace(/[\s　]/g, "");
+  // 全角/半角・大文字小文字・空白・記号(・ ー などの揺れ)をそろえて照合する
+  const norm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s　・･\-－ー―〜~_.,。、，／\/|｜]/g, "");
+  // 末尾の金額や「（…）」の注記を除いた名前
+  const core = (s) => norm(String(s || "").normalize("NFKC").replace(/[(（\[【][^)）\]】]*[)）\]】]/g, "").replace(/[+＋]\s*[\d,]+\s*円?/g, ""));
   function parseItems(r, once) {
     let arr = null;
     try { const j = JSON.parse(r.itemsJson); arr = Array.isArray(j) ? j : (j && (j.items || j.cart || j.lines)) || null; } catch (e) {}
@@ -127,11 +130,23 @@
   }
   // 予約サイトの正式名称(商品の「予約サイトでの正式名称」に登録)と、レジの略称の両方で照合する
   const aliasesOf = (p) => String(p.resNames || "").split(/[、,，\n]/).map(norm).filter(Boolean);
+  const coreNamesOf = (p) => [p.name].concat(String(p.resNames || "").split(/[、,，\n]/)).map(core).filter(Boolean);
   const namesOf = (p) => [norm(p.name)].concat(aliasesOf(p)).filter(Boolean);
   function matchProduct(name) {
     const n = norm(name), ps = activeProducts();
-    let best = ps.find((p) => namesOf(p).includes(n));
+    // 商品名そのものが一致する商品を最優先。別名(正式名称)が複数の商品に入っていたら、名前がいちばん近い商品を選ぶ
+    let best = ps.find((p) => norm(p.name) === n);
     if (best) return best;
+    const hit = ps.filter((p) => namesOf(p).includes(n));
+    if (hit.length === 1) return hit[0];
+    if (hit.length > 1) {
+      const bg = (t) => { const a = new Set(); for (let i = 0; i < t.length - 1; i++) a.add(t.slice(i, i + 2)); return a; };
+      const dice = (a, b) => { const A = bg(a), B = bg(b); let c = 0; A.forEach((x) => { if (B.has(x)) c++; }); return A.size + B.size ? (2 * c) / (A.size + B.size) : 0; };
+      hit.sort((x, y) => dice(norm(y.name), n) - dice(norm(x.name), n));
+      return hit[0];
+    }
+    const cn = core(name);
+    if (cn) { best = ps.find((p) => coreNamesOf(p).includes(cn)); if (best) return best; }   // 注記・金額・記号の違いだけなら同じ商品
     const c = [];
     ps.forEach((p) => { namesOf(p).forEach((pn) => {
       if (pn.length < 2) return;
@@ -145,6 +160,7 @@
     c.sort((a, b) => b.len - a.len);
     return c[0] ? c[0].p : null;
   }
+  window.resMatch = matchProduct;
   window.resPay = function (id) {
     const r = R.list.find((x) => x.reservationId === id); if (!r) return;
     if (state.orders.some((o) => !o.voided && o.resId === id)) { toast("この予約はすでに会計済みです", null, 2500); return; }
